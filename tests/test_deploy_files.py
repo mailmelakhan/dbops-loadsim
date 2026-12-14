@@ -68,3 +68,12 @@ def test_no_terraform_left():
     assert not (ROOT / "deploy" / "terraform").exists()
     readme = (ROOT / "README.md").read_text()
     assert "infra/" in readme and "cdk deploy" in readme and "loadsim.tf" not in readme
+
+
+def test_readme_first_time_setup_order_and_button_names():
+    # Seed connects to orders/billing/analytics directly; on a new RDS instance they must be created first.
+    readme = (ROOT / "README.md").read_text()
+    section = readme[readme.index("First-time setup"):readme.index("Share `UiUrl`")]
+    steps = [section.index(label) for label in ("Create Postgres databases", "Set up ops store", "*Seed*")]
+    assert steps == sorted(steps)
+    assert "Init ops store" not in readme

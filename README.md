@@ -148,8 +148,10 @@ First-time setup, once the deploy finishes:
 
 1. Read `signin_password` and `admin_password` from the `dbops/loadsim/ui` secret in the Secrets Manager
    console.
-2. Open `UiUrl`, sign in, pick the `aws` environment. On **Setup**: *Init ops store*, then *Seed* (all
-   databases, including DynamoDB).
+2. Open `UiUrl`, sign in, pick the `aws` environment. On **Setup**, in this order:
+   *Create Postgres databases*, *Set up ops store*, then *Seed* (all databases, including DynamoDB).
+   A new instance has only the `postgres` database, and Seed connects to `orders`, `billing` and
+   `analytics` directly.
 3. The baseline service starts within a minute of seeding finishing (it waits until `loadsim check`
    passes). Give it 7 days before relying on the CloudWatch anomaly alarms.
 

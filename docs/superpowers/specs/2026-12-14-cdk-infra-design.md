@@ -168,8 +168,8 @@ Lists accept a JSON list or a comma-separated string, booleans accept `true`/`fa
   `setup.sh` installs both units, and gains a non-interactive mode for user data (no prompts, no "next steps" text).
 - **Nightly prune:** `loadsim-prune.service` and `loadsim-prune.timer` (daily at 03:30 UTC, `Persistent=true`)
   run the new `loadsim prune` command (see "Changes to the simulator").
-- **First-time setup after the first deploy:** open the UI, then Setup → Seed (all databases, and DynamoDB) and
-  Init ops store. The baseline service picks up within a minute. The README documents this.
+- **First-time setup after the first deploy:** open the UI, then Setup → Create Postgres databases → Set up ops
+  store → Seed (all databases, and DynamoDB). The baseline service picks up within a minute. The README documents this.
 
 ### CloudFront
 
