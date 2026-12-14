@@ -174,3 +174,19 @@ def test_throttles_and_conflicts_are_counted(cfg):
         sc.stop()
         assert sc.throttled + sc.conflicts > 3 and sc.stats.snapshot()["ops_total"] > 3
         assert sc.stats.extra["capacity_used_per_sec"] >= 0
+
+
+def test_seed_adds_extra_tags(tmp_path, monkeypatch):
+    for k, v in {"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-2"}.items():
+        monkeypatch.setenv(k, v)
+    p = tmp_path / "c.yaml"
+    p.write_text(CFG.replace("    table_prefix: t-\n", "    table_prefix: t-\n    extra_tags: {\"dbops:managed\": \"true\"}\n"))
+    with mock_aws():
+        cfg = load_config(p)
+        admin.seed(cfg, "orders-ddb")
+        for short, name in C.table_names(cfg, "orders-ddb").items():
+            arn = ddb().describe_table(TableName=name)["Table"]["TableArn"]
+            tags = {t["Key"]: t["Value"] for t in ddb().list_tags_of_resource(ResourceArn=arn)["Tags"]}
+            assert tags["dbops:managed"] == "true"
+            assert tags["dbops:simulation"] == "allowed"
+            assert tags["app"] == "dbops-loadsim"

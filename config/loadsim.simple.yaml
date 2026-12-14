@@ -52,6 +52,7 @@ databases:
     engine: dynamodb
     profile: ddb_orders
     table_prefix: ${DDB_TABLE_PREFIX:-loadsim-}
+    extra_tags: {"dbops:managed": "true"}   # lets DB Ops see the tables
     endpoint_url: ${DDB_ENDPOINT:-}       # empty = real AWS; set for DynamoDB Local / tests
     capacity:      {read: 10, write: 10}  # normal running capacity (cents per day)
     seed_capacity: {read: 25, write: 200} # only while seeding, then lowered again
