@@ -30,10 +30,16 @@ METRIC_NAMESPACE = "DBOps/Simulator"
 DDB_TABLE_PATTERN = "loadsim-*"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Never ship credentials, local state or this CDK app itself to the host.
+# An allow-list, not a deny-list: exclude everything, re-include only what the host runs, then drop dotfiles,
+# *.env files and bytecode inside those folders. A new untracked file (a .env, .claude/settings.local.json,
+# credentials.json, a key) is never shipped. Order matters: later patterns win.
 REPO_ASSET_EXCLUDES = [
-    ".venv", ".git", "logs", "cdk.out", "infra", "setenv.*", "*.env", "loadsim.env", "__pycache__",
-    ".pytest_cache", ".superpowers", "*.egg-info", ".DS_Store",
+    "*", ".*",
+    "!loadsim", "!loadsim/**", "!ui", "!ui/**", "!sql", "!sql/**", "!config", "!config/**",
+    "!deploy", "!deploy/ec2", "!deploy/ec2/**",
+    "!pyproject.toml", "!uv.lock", "!README.md",
+    "**/.*", "**/*.env", "**/__pycache__", "**/*.pyc",
+    "!.python-version",
 ]
 
 DDB_ACTIONS = [

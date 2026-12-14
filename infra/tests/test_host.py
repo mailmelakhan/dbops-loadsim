@@ -127,16 +127,35 @@ def test_sudo_rule_removed_after_setup_even_on_failure(synth):
 
 
 def test_code_change_replaces_instance(tmp_path):
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "f.txt").write_text("one")
-    (tmp_path / "b").mkdir()
-    (tmp_path / "b" / "f.txt").write_text("two")
+    for name, text in (("a", "one"), ("b", "two")):
+        (tmp_path / name / "loadsim").mkdir(parents=True)
+        (tmp_path / name / "loadsim" / "f.py").write_text(text)
     _, t1 = build(repo_root=tmp_path / "a")
     _, t2 = build(repo_root=tmp_path / "b")
     assert set(resources(t1, "AWS::EC2::Instance")) != set(resources(t2, "AWS::EC2::Instance"))
 
 
-def test_asset_excludes_secrets_and_local_state():
+SHIPPED = {"README.md", ".python-version", "pyproject.toml", "uv.lock", "loadsim/__init__.py", "loadsim/ddb/admin.py",
+           "ui/app.py", "sql/orders.sql", "config/loadsim.simple.yaml", "deploy/ec2/setup.sh",
+           "deploy/ec2/loadsim.env.example"}
+NEVER = {".env", "config/.env", "config/x.env", ".envrc", "credentials.json", ".claude/settings.local.json",
+         "setenv.sh", "setenv.ps1", "loadsim.env", "logs/a.log", ".venv/bin/python", ".git/config", "infra/app.py",
+         "loadsim/__pycache__/x.pyc", "x.pem", ".aws/credentials", "tests/test_unit.py", "deploy/Dockerfile"}
+
+
+def test_asset_ships_only_the_allow_list(tmp_path):
+    """Stage the real asset settings over a tree with every risky file: only the allow-listed ones ship."""
+    import aws_cdk as cdk
+    from aws_cdk import aws_s3_assets as s3_assets
     from loadsim_infra.host import REPO_ASSET_EXCLUDES
-    for pattern in ("setenv.*", "*.env", "loadsim.env", ".venv", ".git", "infra", "logs", "cdk.out"):
-        assert pattern in REPO_ASSET_EXCLUDES
+
+    root = tmp_path / "repo"
+    for rel in SHIPPED | NEVER:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("x")
+    out = tmp_path / "out"
+    app = cdk.App(outdir=str(out))
+    s3_assets.Asset(cdk.Stack(app, "S"), "Code", path=str(root), exclude=REPO_ASSET_EXCLUDES)
+    app.synth()
+    (staged,) = out.glob("asset.*")
+    assert {str(p.relative_to(staged)) for p in staged.rglob("*") if p.is_file()} == SHIPPED
