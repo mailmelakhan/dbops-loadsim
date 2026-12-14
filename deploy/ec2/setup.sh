@@ -24,6 +24,11 @@ if [ ! -f loadsim.env ]; then
   chmod 600 loadsim.env
   echo "==> Created loadsim.env (fill in your values next)"
 fi
+if ! grep -q '^LOADSIM_HOSTED=' loadsim.env; then
+  echo "!!  loadsim.env has no LOADSIM_HOSTED=1 line. Add it: the UI then requires the passwords in the"
+  echo "!!  dbops/loadsim/ui secret. Database settings now live in Secrets Manager (see the README);"
+  echo "!!  RDS_HOST, ADMIN_PASSWORD, APP_PASSWORD and LOADSIM_UI_PASSWORD can be removed from loadsim.env."
+fi
 
 echo "==> Installing the loadsim-ui service"
 sed "s#__APP_DIR__#$APP_DIR#g; s#__USER__#$RUN_USER#g" deploy/ec2/loadsim-ui.service \
@@ -34,7 +39,8 @@ sudo systemctl enable loadsim-ui >/dev/null 2>&1
 cat <<EOF
 
 Done. Next:
-  1. nano $APP_DIR/loadsim.env          (fill in RDS_HOST, passwords, UI password)
+  1. nano $APP_DIR/loadsim.env          (LOADSIM_HOSTED=1 and AWS_REGION; no passwords here)
+     Create the dbops/loadsim/ui secret and at least one dbops/loadsim/env/<name> secret (README)
   2. sudo systemctl restart loadsim-ui
   3. sudo systemctl status loadsim-ui   (should say: active (running))
 Then open  http://<this server's public IP>:8501

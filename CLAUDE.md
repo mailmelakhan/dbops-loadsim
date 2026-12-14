@@ -37,7 +37,8 @@ The project has no linter or formatter configured.
 
 ## Configuration and environment
 
-- The config file comes from `--config`, then `$LOADSIM_CONFIG`, then `config/loadsim.yaml`. `${VAR}` and `${VAR:-default}` are expanded in the **raw YAML text before parsing**, so numbers and booleans can come from env vars.
+- **Environment mode** (the normal UI route): `--env NAME` / `LOADSIM_ENV` names a Secrets Manager secret `dbops/loadsim/env/<name>` (tag `dbops:loadsim-env=true`; JSON with `host`, `instance_id`, `admin_password`, `app_password`, optional `port`, `admin_user`, `region`, `dynamodb`, `table_prefix`). `load_config(env=...)` then **always** uses `config/loadsim.simple.yaml` as the template and expands its `${...}` from the secret in memory: values never go into `os.environ`, and passwords are percent-encoded into DSNs (`_from_spec` unquotes them). `env=None` means "use `LOADSIM_ENV`"; `env=""` means explicitly no environment. `LOADSIM_LOCAL=1` with an environment is refused. All Secrets Manager code is in `loadsim/environments.py`; its errors (`EnvSecretError`) must never include secret values.
+- Without an environment, the config file comes from `--config`, then `$LOADSIM_CONFIG`, then `config/loadsim.yaml`. `${VAR}` and `${VAR:-default}` are expanded in the **raw YAML text before parsing**, so numbers and booleans can come from env vars.
 - There are three configs:
   - `loadsim.yaml`: full AWS setup with Secrets Manager `secret_id`s, ECS launcher and ops store.
   - `loadsim.simple.yaml`: one RDS instance with DSNs built from `RDS_HOST`, `ADMIN_PASSWORD` and `APP_PASSWORD`, and the local launcher.
@@ -45,7 +46,8 @@ The project has no linter or formatter configured.
 - Each credential spec is either `{dsn: ...}` or `{secret_id: ...}` (RDS-style JSON, cached with `lru_cache`). Each database has the roles `sim_rw`, `agent_ro`, `agent_rw` and `admin`.
 - `LOADSIM_LOCAL=1` replaces the RDS tag check with the `guard.local_hosts` allowlist. It also makes `StorageMonitor` use `pg_database_size` and the launcher run local subprocesses instead of ECS.
 - Other env vars:
-  - `LOADSIM_UI_PASSWORD`: turns on the UI sign-in screen.
+  - `LOADSIM_HOSTED=1` (EC2; also true/yes/on, and a leftover `LOADSIM_UI_PASSWORD` counts as hosted so un-migrated servers fail closed): the UI sign-in and environment editing need `signin_password` / `admin_password` from the `dbops/loadsim/ui` secret and are blocked if it's missing. On a laptop those gates apply only if the secret exists. Passwords are fetched on every check, never cached.
+  - `LOADSIM_SECRETS_REGION` (else `AWS_REGION`): where the secrets are. `LOADSIM_STATE_DIR`: where the UI remembers the last-picked environment name (default `~/.config/dbops-loadsim`).
   - `LOADSIM_LOG_DIR`: job logs (default `./logs`).
   - `LOADSIM_DYNAMODB=true`: enables the `orders-ddb` target. A database entry with `enabled: false` is dropped at load time.
 - `setenv.sh` and `setenv.ps1` hold real credentials and are gitignored. Never copy their contents into code, configs or docs.
@@ -79,7 +81,9 @@ Every refusal is still recorded as an `aborted` run plus an audit row.
 - The ops store holds `sim_runs` (with a unique index that allows one active stress scenario per database, raising `RunConflict`) and `audit_log`.
 - A run whose heartbeat goes stale (`heartbeat_stale_seconds`) is expired.
 
-**UI path:** `ui/app.py` (Streamlit, one file, pages Health/Scenarios/Baseline/Data/Setup) → `launcher.Launcher`:
+**UI path:** `ui/app.py` (Streamlit, one file, pages Health/Scenarios/Baseline/Data/Setup/Environments) → `launcher.Launcher`:
+- Each browser session picks an environment in the sidebar (`st.session_state["env"]`, `""` = shell variables). `get_config()`, `get_jobs()` and `get_launcher()` read it and call `st.cache_resource` functions keyed by environment name (`_config_for` etc.). Call `forget_environment_caches()` after changing environments. Pages other than Environments show only a "pick an environment" message until one is usable.
+- `JobManager(config_path, env=...)` passes only `LOADSIM_ENV=<name>` to children and strips an inherited one otherwise.
 - It writes a `requested` `sim_runs` row, then starts `loadsim run --run-id <id>`. That process is either an ECS RunTask or, in local mode, a subprocess through `jobs.JobManager` (output goes to `logs/*.log` and is streamed in the UI).
 - With `--run-id`, the runner reads the scenario, db and params from the row, and the row must still be `requested`.
 - Stop sets `stop_requested` first and falls back to ECS StopTask after about 45 s.

@@ -40,6 +40,7 @@ def _kv(items: list[str] | None) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="loadsim", description="DB Ops Agent load simulator")
     ap.add_argument("--config", help="path to loadsim.yaml (or LOADSIM_CONFIG)")
+    ap.add_argument("--env", help="Secrets Manager environment name (or LOADSIM_ENV); replaces --config")
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -75,7 +76,13 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(name)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("botocore").setLevel(logging.WARNING)
-    cfg = load_config(a.config)
+    from .environments import EnvSecretError
+    try:
+        # The UI picks environments itself: don't fetch a (possibly stale) LOADSIM_ENV just to start it.
+        cfg = load_config(a.config, env="" if a.cmd == "ui" else a.env)
+    except EnvSecretError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
 
     if a.cmd == "ui":
         import os
@@ -83,6 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         from pathlib import Path
         app = Path(__file__).resolve().parent.parent / "ui" / "app.py"
         os.environ["LOADSIM_CONFIG"] = str(cfg.path)
+        if a.env:
+            os.environ["LOADSIM_ENV"] = a.env             # the UI's default selection (name only)
         url = f"http://localhost:{a.port}"
         print(f"Starting the load simulator UI on {url}  (Ctrl+C here stops it)")
         import threading
@@ -279,10 +288,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def entry() -> int:
     from .control import RunConflict
+    from .environments import EnvSecretError
     from .guard import GuardError
     try:
         return main()
-    except (GuardError, RunConflict, ValueError, KeyError) as exc:
+    except (GuardError, RunConflict, EnvSecretError, ValueError, KeyError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
 

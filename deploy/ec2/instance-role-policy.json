@@ -4,27 +4,76 @@
     {
       "Sid": "ReadRdsAndTags",
       "Effect": "Allow",
-      "Action": ["rds:DescribeDBInstances", "rds:ListTagsForResource"],
+      "Action": [
+        "rds:DescribeDBInstances",
+        "rds:ListTagsForResource"
+      ],
       "Resource": "*"
     },
     {
       "Sid": "ReadMetrics",
       "Effect": "Allow",
-      "Action": ["cloudwatch:GetMetricStatistics", "cloudwatch:GetMetricData"],
+      "Action": [
+        "cloudwatch:GetMetricStatistics",
+        "cloudwatch:GetMetricData"
+      ],
       "Resource": "*"
     },
     {
       "Sid": "SimulatorDynamoDbTablesOnly",
       "Effect": "Allow",
       "Action": [
-        "dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:TagResource",
-        "dynamodb:CreateTable", "dynamodb:UpdateTable", "dynamodb:DeleteTable",
-        "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:BatchWriteItem",
-        "dynamodb:Query", "dynamodb:Scan", "dynamodb:ConditionCheckItem"
+        "dynamodb:DescribeTable",
+        "dynamodb:ListTagsOfResource",
+        "dynamodb:TagResource",
+        "dynamodb:CreateTable",
+        "dynamodb:UpdateTable",
+        "dynamodb:DeleteTable",
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:ConditionCheckItem"
       ],
       "Resource": [
         "arn:aws:dynamodb:*:*:table/loadsim-*",
         "arn:aws:dynamodb:*:*:table/loadsim-*/index/*"
+      ]
+    },
+    {
+      "Sid": "ListEnvironments",
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:ListSecrets"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadLoadsimSecrets",
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DescribeSecret"
+      ],
+      "Resource": [
+        "arn:aws:secretsmanager:*:*:secret:dbops/loadsim/env/*",
+        "arn:aws:secretsmanager:*:*:secret:dbops/loadsim/ui-*"
+      ]
+    },
+    {
+      "Sid": "ManageEnvironments",
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:CreateSecret",
+        "secretsmanager:PutSecretValue",
+        "secretsmanager:UpdateSecret",
+        "secretsmanager:TagResource",
+        "secretsmanager:DeleteSecret"
+      ],
+      "Resource": [
+        "arn:aws:secretsmanager:*:*:secret:dbops/loadsim/env/*"
       ]
     }
   ]

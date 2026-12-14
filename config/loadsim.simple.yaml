@@ -13,7 +13,7 @@ region: ${AWS_REGION:-us-east-1}
 # (or the UI's Setup page) creates it.
 ops_store:
   enabled: true
-  dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:5432/opsstore"
+  dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/opsstore"
 
 databases:
   orders-db:
@@ -21,28 +21,28 @@ databases:
     profile: orders
     dbname: orders
     credentials:
-      sim_rw:   {dsn: "postgresql://sim_rw:${APP_PASSWORD}@${RDS_HOST}:5432/orders"}
-      agent_ro: {dsn: "postgresql://agent_ro:${APP_PASSWORD}@${RDS_HOST}:5432/orders"}
-      agent_rw: {dsn: "postgresql://agent_rw:${APP_PASSWORD}@${RDS_HOST}:5432/orders"}
-      admin:    {dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:5432/orders"}
+      sim_rw:   {dsn: "postgresql://sim_rw:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/orders"}
+      agent_ro: {dsn: "postgresql://agent_ro:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/orders"}
+      agent_rw: {dsn: "postgresql://agent_rw:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/orders"}
+      admin:    {dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/orders"}
   billing-db:
     instance_id: ${RDS_INSTANCE_ID:-loadsim-test}
     profile: billing
     dbname: billing
     credentials:
-      sim_rw:   {dsn: "postgresql://sim_rw:${APP_PASSWORD}@${RDS_HOST}:5432/billing"}
-      agent_ro: {dsn: "postgresql://agent_ro:${APP_PASSWORD}@${RDS_HOST}:5432/billing"}
-      agent_rw: {dsn: "postgresql://agent_rw:${APP_PASSWORD}@${RDS_HOST}:5432/billing"}
-      admin:    {dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:5432/billing"}
+      sim_rw:   {dsn: "postgresql://sim_rw:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/billing"}
+      agent_ro: {dsn: "postgresql://agent_ro:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/billing"}
+      agent_rw: {dsn: "postgresql://agent_rw:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/billing"}
+      admin:    {dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/billing"}
   analytics-db:
     instance_id: ${RDS_INSTANCE_ID:-loadsim-test}
     profile: analytics
     dbname: analytics
     credentials:
-      sim_rw:   {dsn: "postgresql://sim_rw:${APP_PASSWORD}@${RDS_HOST}:5432/analytics"}
-      agent_ro: {dsn: "postgresql://agent_ro:${APP_PASSWORD}@${RDS_HOST}:5432/analytics"}
-      agent_rw: {dsn: "postgresql://agent_rw:${APP_PASSWORD}@${RDS_HOST}:5432/analytics"}
-      admin:    {dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:5432/analytics"}
+      sim_rw:   {dsn: "postgresql://sim_rw:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/analytics"}
+      agent_ro: {dsn: "postgresql://agent_ro:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/analytics"}
+      agent_rw: {dsn: "postgresql://agent_rw:${APP_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/analytics"}
+      admin:    {dsn: "postgresql://${ADMIN_USER:-postgres}:${ADMIN_PASSWORD}@${RDS_HOST}:${DB_PORT:-5432}/analytics"}
 
   # Second engine: DynamoDB. Three tables (loadsim-orders, -counters, -events), created by
   # `loadsim seed`, in PROVISIONED mode so the scenarios can show throttling. No network setup
@@ -51,7 +51,7 @@ databases:
     enabled: ${LOADSIM_DYNAMODB:-false}   # off until you set LOADSIM_DYNAMODB=true
     engine: dynamodb
     profile: ddb_orders
-    table_prefix: loadsim-
+    table_prefix: ${DDB_TABLE_PREFIX:-loadsim-}
     endpoint_url: ${DDB_ENDPOINT:-}       # empty = real AWS; set for DynamoDB Local / tests
     capacity:      {read: 10, write: 10}  # normal running capacity (cents per day)
     seed_capacity: {read: 25, write: 200} # only while seeding, then lowered again

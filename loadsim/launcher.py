@@ -27,7 +27,7 @@ class Launcher:
         self.opts = cfg.section("launcher")
         self.mode = "local" if cfg.local_mode else self.opts.get("mode", "ecs")
         self._ecs = ecs_client
-        self.jobs = jobs or JobManager(cfg.path)
+        self.jobs = jobs or JobManager(cfg.path, env=cfg.env_name)
         self._procs: dict[str, subprocess.Popen] = {}
 
     @property

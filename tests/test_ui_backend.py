@@ -66,3 +66,36 @@ def test_new_keys_replace_cached_ones(monkeypatch):
     assert key() == "OLDKEY"
     apply_access_keys(parse_access_keys('$env:AWS_ACCESS_KEY_ID="NEWKEY"\n$env:AWS_SECRET_ACCESS_KEY="new"'))
     assert key() == "NEWKEY"
+
+
+class _FakePopen:
+    captured: dict = {}
+
+    def __init__(self, cmd, env=None, **kw):
+        _FakePopen.captured = {"cmd": cmd, "env": env}
+        self.pid = 1
+
+    def poll(self):
+        return 0
+
+
+def test_spawn_passes_env_name_only(tmp_path, monkeypatch):
+    import loadsim.jobs as J
+    monkeypatch.setenv("LOADSIM_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(J.subprocess, "Popen", _FakePopen)
+    job = JobManager("unused.yaml", env="dev").spawn("x", ["scenarios"])
+    env = _FakePopen.captured["env"]
+    assert env["LOADSIM_ENV"] == "dev"
+    import os
+    assert not [k for k in env if "PASSWORD" in k and k not in os.environ]
+    assert job.log_path.read_text().splitlines()[0] == "$ loadsim --env dev scenarios"
+
+
+def test_spawn_without_env_strips_inherited_loadsim_env(tmp_path, monkeypatch):
+    import loadsim.jobs as J
+    monkeypatch.setenv("LOADSIM_LOG_DIR", str(tmp_path))
+    monkeypatch.setenv("LOADSIM_ENV", "stale")
+    monkeypatch.setattr(J.subprocess, "Popen", _FakePopen)
+    job = JobManager("unused.yaml").spawn("x", ["scenarios"])
+    assert "LOADSIM_ENV" not in _FakePopen.captured["env"]
+    assert job.log_path.read_text().splitlines()[0] == "$ loadsim scenarios"
