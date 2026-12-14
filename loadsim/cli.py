@@ -204,8 +204,12 @@ def main(argv: list[str] | None = None) -> int:
     from .control import make_control
 
     if a.cmd == "baseline":
-        from .baseline import run_baseline
-        run_baseline(cfg, a.db, make_control(cfg))
+        from .baseline import BaselineAlreadyRunning, run_baseline
+        try:
+            run_baseline(cfg, a.db, make_control(cfg))
+        except BaselineAlreadyRunning as exc:
+            print(f"baseline not started: {exc}")
+            return 3   # SuccessExitStatus in loadsim-baseline.service: systemd neither retries nor fails
         return 0
 
     if a.cmd == "run":

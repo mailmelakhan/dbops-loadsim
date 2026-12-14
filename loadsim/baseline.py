@@ -17,6 +17,7 @@ from typing import Callable
 import psycopg
 
 from .config import Config
+from .control import RunConflict
 from .db import app_name, connect
 from .guard import GuardError, check_session_role, check_target
 from .workload import Stats, daily_multiplier, poisson_wait, weighted_choice
@@ -212,10 +213,21 @@ class BaselineDb:
             conn.close()
 
 
+class BaselineAlreadyRunning(RunConflict):
+    """Another baseline run has a fresh heartbeat (e.g. the host's service and one started from the UI)."""
+
+
 def run_baseline(cfg: Config, dbs: list[str] | None = None, control=None) -> None:
     from .control import NullControl
 
     control = control or NullControl()
+    # One baseline at a time: a second one would double the load the anomaly alarms learn as normal.
+    control.expire_stale(int(cfg.guard.get("heartbeat_stale_seconds", 120)))
+    running = [r for r in control.active_runs() if r["scenario"] == "baseline"]
+    if running:
+        r = running[0]
+        raise BaselineAlreadyRunning(f"a baseline is already running (run {str(r['run_id'])[:8]}, "
+                                     f"started by {r.get('requested_by', '?')}); stop it first")
     explicit = bool(dbs)
     dbs = dbs or list(cfg.databases)
     stop = threading.Event()

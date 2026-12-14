@@ -21,6 +21,11 @@ def test_baseline_unit_restarts_on_failure_only():
     assert s["ExecStart"].endswith("-m loadsim.cli baseline")
 
 
+def test_baseline_already_running_is_a_clean_exit():
+    # `loadsim baseline` exits 3 when another baseline (e.g. one started from the UI) is running.
+    assert unit("loadsim-baseline.service")["Service"]["SuccessExitStatus"] == "3"
+
+
 def test_baseline_waits_for_seeded_databases():
     # check fails until seed has created the sim_rw users and the DynamoDB tables; a failing
     # ExecStartPre counts as a failure, so Restart=on-failure retries every minute.

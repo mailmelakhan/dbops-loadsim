@@ -279,3 +279,21 @@ def test_prune_other_connection_errors_still_raise(cfg, monkeypatch):
     monkeypatch.setattr(P, "connect", refused)
     with pytest.raises(psycopg.OperationalError):
         P.prune_database(cfg, "orders-db", keep_days=7)
+
+
+# --------------------------------------------------------------------------- one baseline at a time
+
+def test_second_baseline_is_refused(cfg):
+    from loadsim.baseline import BaselineAlreadyRunning, run_baseline
+    ctl = _FakeControl([{"db": "*", "scenario": "baseline", "run_id": "b1", "requested_by": "ui"}])
+    with pytest.raises(BaselineAlreadyRunning):
+        run_baseline(cfg, None, ctl)
+
+
+def test_cli_baseline_already_running_exits_3(prune_env, capsys):
+    # 3 is listed in loadsim-baseline.service's SuccessExitStatus: systemd neither retries nor reports failure.
+    from loadsim.cli import main
+    path, _, ctl = prune_env
+    ctl.runs.append({"db": "*", "scenario": "baseline", "run_id": "b1", "requested_by": "ui"})
+    assert main(["--config", path, "baseline"]) == 3
+    assert "already running" in capsys.readouterr().out
