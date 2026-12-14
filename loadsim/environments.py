@@ -242,3 +242,37 @@ def last_choice() -> str | None:
         return json.loads(_state_file().read_text()).get("env") or None
     except (OSError, ValueError, AttributeError):
         return None
+
+
+# --- UI passwords (sign-in and admin), never cached -----------------------------
+
+_GATE_KEYS = {"signin": "signin_password", "admin": "admin_password"}
+
+
+def hosted() -> bool:
+    return os.environ.get("LOADSIM_HOSTED") == "1"
+
+
+def _ui_password(kind: str) -> str | None:
+    """The configured password for kind, or None if the secret/key is missing or unreadable."""
+    try:
+        data = _read(UI_SECRET_ID, secrets_region(), "UI passwords")
+    except Exception:
+        return None
+    value = data.get(_GATE_KEYS[kind])
+    return value if isinstance(value, str) and value else None
+
+
+def gate_state(kind: str) -> str:
+    """"open" (no password needed), "locked" (password needed) or "disabled" (hosted, not configured)."""
+    if _ui_password(kind) is not None:
+        return "locked"
+    return "disabled" if hosted() else "open"
+
+
+def check_ui_password(kind: str, entered: str) -> bool:
+    import hmac
+    expected = _ui_password(kind)
+    if not expected or not entered:
+        return False
+    return hmac.compare_digest(entered.encode("utf-8"), expected.encode("utf-8"))

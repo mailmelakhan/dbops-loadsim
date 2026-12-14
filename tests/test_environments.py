@@ -271,3 +271,62 @@ def test_bad_names_rejected_on_save(aws, monkeypatch):
         with pytest.raises(EnvSecretError):
             E.save_environment(bad, VALID, create=True)
     assert calls == []
+
+
+# --- Task 4: sign-in and admin gates --------------------------------------------
+
+def make_ui_secret(body):
+    sm().create_secret(Name="dbops/loadsim/ui", SecretString=body if isinstance(body, str) else json.dumps(body))
+
+
+@pytest.mark.parametrize("hosted,body,kind,expected", [
+    (True, None, "signin", "disabled"),
+    (True, None, "admin", "disabled"),
+    (True, {"signin_password": "s"}, "signin", "locked"),
+    (True, {"signin_password": "s"}, "admin", "disabled"),
+    (False, None, "signin", "open"),
+    (False, {"admin_password": "a"}, "admin", "locked"),
+    (False, {"admin_password": "a"}, "signin", "open"),
+    (False, "not json", "admin", "open"),
+    (True, "not json", "signin", "disabled"),
+])
+def test_gate_state(aws, monkeypatch, hosted, body, kind, expected):
+    if hosted:
+        monkeypatch.setenv("LOADSIM_HOSTED", "1")
+    if body is not None:
+        make_ui_secret(body)
+    assert E.gate_state(kind) == expected
+
+
+def test_check_ui_password(aws):
+    assert E.check_ui_password("signin", "s3cret") is False          # absent
+    make_ui_secret({"signin_password": "s3cret", "admin_password": "adm!n"})
+    assert E.check_ui_password("signin", "s3cret") is True
+    assert E.check_ui_password("signin", "wrong") is False
+    assert E.check_ui_password("signin", "") is False
+    assert E.check_ui_password("admin", "adm!n") is True
+    assert E.check_ui_password("admin", "s3cret") is False
+
+
+def test_rotation_takes_effect_immediately(aws):
+    make_ui_secret({"signin_password": "old"})
+    assert E.check_ui_password("signin", "old")
+    sm().put_secret_value(SecretId="dbops/loadsim/ui", SecretString=json.dumps({"signin_password": "new"}))
+    assert E.check_ui_password("signin", "new")
+    assert not E.check_ui_password("signin", "old")
+
+
+def test_gate_without_credentials(tmp_path, monkeypatch):
+    for k in list(os.environ):
+        if k.startswith("AWS_") or k == "LOADSIM_HOSTED":
+            monkeypatch.delenv(k)
+    empty = tmp_path / "empty"
+    empty.write_text("")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(empty))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(empty))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    boto3.DEFAULT_SESSION = None
+    assert E.gate_state("signin") == "open"
+    monkeypatch.setenv("LOADSIM_HOSTED", "1")
+    assert E.gate_state("signin") == "disabled"
+    assert E.check_ui_password("signin", "x") is False
