@@ -245,6 +245,9 @@ def seed_database(cfg: Config, db: str, force: bool = False, roles_only: bool = 
         if not roles_only:
             seeder(conn, cfg.section("seed").get(d.profile, {}), force)
         setup_roles(conn, cfg, db)
+        if not roles_only:
+            from .prune import record_seed_marks
+            record_seed_marks(conn, d.profile, replace=force)   # what prune must never delete
         _exec(conn, "ANALYZE", None, "analyze")
         try:
             conn.execute("SELECT pg_stat_statements_reset()")

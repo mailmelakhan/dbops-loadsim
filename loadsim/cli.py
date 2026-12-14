@@ -9,6 +9,7 @@
   loadsim status                                 active and recent runs
   loadsim observe [--db ...] [--watch 10]        what the probe / alarms would see now
   loadsim reset [--db ...] [--dry-run] [--delete-scrub-instances]
+  loadsim prune [--db ...] [--keep-days 7] [--dry-run]   delete baseline rows older than N days (admin)
   loadsim scenarios                              list scenarios and their parameters
   loadsim check | create-dbs | ui                 test connections · create Postgres DBs · web UI
   loadsim ddb-index create|drop [--db orders-ddb] the DynamoDB customer index (the agent's fix)
@@ -63,6 +64,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("reset"); p.add_argument("--db", action="append")
     p.add_argument("--dry-run", action="store_true"); p.add_argument("--stop-baseline", action="store_true")
     p.add_argument("--delete-scrub-instances", action="store_true")
+    p = sub.add_parser("prune", help="keep test databases at seeded size: delete old baseline rows (admin)")
+    p.add_argument("--db", action="append"); p.add_argument("--keep-days", type=int)
+    p.add_argument("--dry-run", action="store_true")
     sub.add_parser("scenarios")
     p = sub.add_parser("ddb-index", help="add or remove the DynamoDB customer index (the agent's fix)")
     p.add_argument("action", choices=["create", "drop"]); p.add_argument("--db", action="append")
@@ -275,6 +279,32 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{db}: {msg}")
         return 0
 
+    if a.cmd == "prune":
+        from . import prune as P
+        ctl = make_control(cfg)
+        keep_days = a.keep_days if a.keep_days is not None else int(cfg.section("prune").get("keep_days", 7))
+        busy = {r["db"]: r["scenario"] for r in ctl.active_runs() if r["scenario"] != "baseline"}
+        rc = 0
+        for db in a.db or cfg.postgres:
+            if cfg.db(db).is_dynamodb:
+                print(f"{db}: skipped (DynamoDB is not pruned)")
+                continue
+            if db in busy:
+                print(f"{db}: refused (a {busy[db]} run is active; prune it after the run ends)")
+                ctl.audit("cli", "simulator.prune", "refused", db=db, details={"scenario": busy[db]})
+                rc = 2
+                continue
+            try:
+                r = P.prune_database(cfg, db, keep_days, dry_run=a.dry_run)
+            except Exception as exc:
+                print(f"{db}: failed ({exc})")
+                ctl.audit("cli", "simulator.prune", "failed", db=db, details={"error": str(exc)})
+                rc = 2
+                continue
+            print(f"{db}: {r['status']} {r['deleted'] or ''} {r['message']}".rstrip())
+            ctl.audit("cli", "simulator.prune", r["status"], db=db,
+                      details={"keep_days": keep_days, "deleted": r["deleted"]})
+        return rc
     if a.cmd == "teardown":
         from .ddb.admin import teardown
         if not a.yes:

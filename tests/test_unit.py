@@ -177,3 +177,81 @@ def test_one_active_scenario_per_database():
     with pytest.raises(RunConflict):
         c.create_run("orders-db", "connection_storm", {}, "b")
     c.create_run("billing-db", "storage_growth", {}, "b")
+
+
+# --------------------------------------------------------------------------- prune
+
+def test_prune_targets_cover_baseline_tables():
+    from loadsim.prune import PRUNE_TARGETS
+    as_tuples = {p: [(t.table, t.id_col, t.age_col, t.children) for t in ts] for p, ts in PRUNE_TARGETS.items()}
+    assert as_tuples == {
+        "orders": [("customer_orders", "order_id", "order_date", ())],
+        "billing": [("invoices", "invoice_id", "issued_at", (("invoice_lines", "invoice_id"),)),
+                    ("audit_events_app", "event_id", "occurred_at", ())],
+        "analytics": [("events", "event_id", "occurred_at", ())],
+    }
+    assert "ddb_orders" not in PRUNE_TARGETS
+
+
+PRUNE_CFG = CFG_YAML.replace("guard:", """  orders-ddb:
+    engine: dynamodb
+    profile: ddb_orders
+    table_prefix: t-
+guard:""")
+
+
+class _FakeControl(NullControl):
+    def __init__(self, runs):
+        super().__init__()
+        self.runs, self.audits = runs, []
+
+    def active_runs(self):
+        return self.runs
+
+    def audit(self, actor, event, outcome, db=None, action_id=None, details=None):
+        self.audits.append((actor, event, outcome, db, details))
+
+
+@pytest.fixture
+def prune_env(tmp_path, monkeypatch):
+    import loadsim.control
+    import loadsim.prune
+    monkeypatch.delenv("LOADSIM_LOCAL", raising=False)
+    monkeypatch.delenv("LOADSIM_ENV", raising=False)
+    p = tmp_path / "c.yaml"
+    p.write_text(PRUNE_CFG)
+    calls, state = [], {"runs": []}
+
+    def fake_prune(cfg, db, keep_days, dry_run=False, **kw):
+        calls.append((db, keep_days, dry_run))
+        return {"db": db, "status": "pruned", "deleted": {"customer_orders": 0}, "message": ""}
+
+    ctl = _FakeControl(state["runs"])
+    monkeypatch.setattr(loadsim.prune, "prune_database", fake_prune)
+    monkeypatch.setattr(loadsim.control, "make_control", lambda cfg: ctl)
+    return str(p), calls, ctl
+
+
+def test_prune_refuses_during_stress_run(prune_env, capsys):
+    from loadsim.cli import main
+    path, calls, ctl = prune_env
+    ctl.runs.append({"db": "orders-db", "scenario": "cpu_spike", "run_id": "x"})
+    assert main(["--config", path, "prune", "--db", "orders-db"]) == 2
+    assert "refused" in capsys.readouterr().out
+    assert calls == []
+
+
+def test_prune_ignores_baseline_run(prune_env):
+    from loadsim.cli import main
+    path, calls, ctl = prune_env
+    ctl.runs.append({"db": "orders-db", "scenario": "baseline", "run_id": "x"})
+    assert main(["--config", path, "prune", "--db", "orders-db", "--keep-days", "3"]) == 0
+    assert calls == [("orders-db", 3, False)]
+    assert ctl.audits and ctl.audits[0][1] == "simulator.prune"
+
+
+def test_prune_skips_dynamodb_targets(prune_env):
+    from loadsim.cli import main
+    path, calls, _ = prune_env
+    assert main(["--config", path, "prune", "--dry-run"]) == 0
+    assert calls == [("orders-db", 7, True)]
