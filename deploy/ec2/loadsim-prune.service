@@ -1,0 +1,12 @@
+[Unit]
+Description=DB Ops load simulator: delete baseline rows older than prune.keep_days
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=__APP_DIR__/loadsim.env
+Environment=LOADSIM_LOG_DIR=__APP_DIR__/logs
+ExecStart=__APP_DIR__/.venv/bin/python -m loadsim.cli prune

@@ -52,6 +52,7 @@ databases:
     engine: dynamodb
     profile: ddb_orders
     table_prefix: ${DDB_TABLE_PREFIX:-loadsim-}
+    extra_tags: {"dbops:managed": "true"}   # lets DB Ops see the tables
     endpoint_url: ${DDB_ENDPOINT:-}       # empty = real AWS; set for DynamoDB Local / tests
     capacity:      {read: 10, write: 10}  # normal running capacity (cents per day)
     seed_capacity: {read: 25, write: 200} # only while seeding, then lowered again
@@ -73,6 +74,9 @@ seed:
   billing:   {invoices: 200000, max_lines_per_invoice: 5, audit_events: 200000}
   analytics: {events: 1000000, rollup_days: 90,
               metrics: [page_view, signup, checkout, search, add_to_cart, login, logout, error]}
+
+# loadsim prune (nightly on the CDK host): delete rows the baseline added more than keep_days ago
+prune: {keep_days: 7}
 
 baseline:
   ops_per_sec: {orders-db: 4.0, billing-db: 3.0, analytics-db: 6.0, orders-ddb: 2.0}

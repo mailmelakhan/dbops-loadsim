@@ -65,6 +65,9 @@ seed:
   analytics: {events: 200000, rollup_days: 90,
               metrics: [page_view, signup, checkout, search, add_to_cart, login, logout, error]}
 
+# loadsim prune (nightly on the CDK host): delete rows the baseline added more than keep_days ago
+prune: {keep_days: 7}
+
 baseline:
   ops_per_sec: {orders-db: 4.0, billing-db: 3.0, analytics-db: 6.0, orders-ddb: 2.0}
   workers_per_db: 2

@@ -110,3 +110,109 @@ def test_ui_launch_and_stop_roundtrip(cfg):
         time.sleep(1)
     assert row["status"] == "stopped" and row["stop_requested_by"] == "tester"
     launcher._procs[run_id].wait(15)
+
+
+# --------------------------------------------------------------------------- prune
+
+def _admin(cfg, db):
+    from loadsim.db import connect
+    return connect(cfg, db, "admin", "loadsim/test")
+
+
+def _mark(conn, table):
+    from loadsim.prune import MARKS_TABLE
+    return conn.execute(f"SELECT max_id FROM {MARKS_TABLE} WHERE table_name = %s", (table,)).fetchone()[0]
+
+
+def test_seed_records_marks(cfg):
+    from loadsim.prune import PRUNE_TARGETS, record_seed_marks
+    with _admin(cfg, "orders-db") as conn:
+        record_seed_marks(conn, "orders")
+        for t in PRUNE_TARGETS["orders"]:
+            (top,) = conn.execute(f"SELECT coalesce(max({t.id_col}), 0) FROM {t.table}").fetchone()
+            assert _mark(conn, t.table) == top
+
+
+def test_prune_deletes_only_old_rows_above_mark(cfg):
+    from loadsim.prune import prune_database, record_seed_marks
+    with _admin(cfg, "orders-db") as conn:
+        record_seed_marks(conn, "orders")
+        mark = _mark(conn, "customer_orders")
+        conn.execute("UPDATE customer_orders SET order_date = now() - interval '10 days' "
+                     "WHERE order_id = (SELECT min(order_id) FROM customer_orders)")
+        ins = ("INSERT INTO customer_orders (customer_id, order_date, status, amount, channel) "
+               "VALUES (1, now() - make_interval(days => %s), 'NEW', 1, 'web') RETURNING order_id")
+        old = [conn.execute(ins, (10,)).fetchone()[0] for _ in range(3)]
+        new = [conn.execute(ins, (0,)).fetchone()[0] for _ in range(2)]
+    r = prune_database(cfg, "orders-db", keep_days=7)
+    assert r["status"] == "pruned" and r["deleted"] == {"customer_orders": 3}
+    with _admin(cfg, "orders-db") as conn:
+        left = {row[0] for row in conn.execute("SELECT order_id FROM customer_orders WHERE order_id > %s", (mark,))}
+        assert left.isdisjoint(old) and set(new) <= left
+        assert conn.execute("SELECT count(*) FROM customer_orders WHERE order_id <= %s "
+                            "AND order_date < now() - interval '7 days'", (mark,)).fetchone()[0] >= 1
+
+
+def test_prune_dry_run_deletes_nothing(cfg):
+    from loadsim.prune import prune_database, record_seed_marks
+    with _admin(cfg, "orders-db") as conn:
+        record_seed_marks(conn, "orders")
+        conn.execute("INSERT INTO customer_orders (customer_id, order_date, status, amount, channel) "
+                     "VALUES (1, now() - interval '30 days', 'NEW', 1, 'web')")
+        (before,) = conn.execute("SELECT count(*) FROM customer_orders").fetchone()
+    r = prune_database(cfg, "orders-db", keep_days=7, dry_run=True)
+    assert r["status"] == "dry-run" and r["deleted"]["customer_orders"] >= 1
+    with _admin(cfg, "orders-db") as conn:
+        assert conn.execute("SELECT count(*) FROM customer_orders").fetchone()[0] == before
+
+
+def test_prune_cascades_invoice_lines(cfg):
+    from loadsim.prune import prune_database, record_seed_marks
+    with _admin(cfg, "billing-db") as conn:
+        record_seed_marks(conn, "billing")
+        def invoice(days):
+            (inv,) = conn.execute("INSERT INTO invoices (customer_id, issued_at, due_date, status) VALUES "
+                                  "(1, now() - make_interval(days => %s), current_date, 'OPEN') "
+                                  "RETURNING invoice_id", (days,)).fetchone()
+            conn.execute("INSERT INTO invoice_lines (invoice_id, sku, qty, unit_price) VALUES (%s,'X',1,1)", (inv,))
+            return inv
+        old, new = invoice(10), invoice(0)
+    r = prune_database(cfg, "billing-db", keep_days=7)
+    assert r["deleted"]["invoices"] == 1 and r["deleted"]["invoice_lines"] == 1
+    with _admin(cfg, "billing-db") as conn:
+        assert conn.execute("SELECT count(*) FROM invoice_lines WHERE invoice_id = %s", (old,)).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM invoice_lines WHERE invoice_id = %s", (new,)).fetchone()[0] == 1
+
+
+def test_prune_without_marks_skips(cfg):
+    from loadsim.prune import prune_database
+    with _admin(cfg, "analytics-db") as conn:
+        from loadsim.prune import MARKS_TABLE
+        conn.execute(f"DROP TABLE IF EXISTS {MARKS_TABLE}")
+        (before,) = conn.execute("SELECT count(*) FROM events").fetchone()
+    r = prune_database(cfg, "analytics-db", keep_days=0)
+    assert r["status"] == "skipped"
+    with _admin(cfg, "analytics-db") as conn:
+        assert conn.execute("SELECT count(*) FROM events").fetchone()[0] == before
+
+
+def test_seed_marks_stay_admin_only_after_reseed(cfg):
+    # setup_roles hands public tables to app_owner (agent_rw is a member) and grants sim_rw UPDATE on them;
+    # the marks must survive a re-seed untouchable by every app role, or prune could delete seed rows.
+    from loadsim.prune import MARKS_TABLE, record_seed_marks
+    from loadsim.seed import setup_roles
+    with _admin(cfg, "orders-db") as conn:
+        record_seed_marks(conn, "orders")
+        setup_roles(conn, cfg, "orders-db")          # what any later `loadsim seed` does
+        (admin,) = conn.execute("SELECT current_user").fetchone()
+        (owner,) = conn.execute("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass(%s)",
+                                (MARKS_TABLE,)).fetchone()
+        assert owner == admin
+        for role in ("sim_rw", "agent_ro", "agent_rw", "app_owner"):
+            if "." in MARKS_TABLE:
+                schema = MARKS_TABLE.split(".")[0]
+                assert not conn.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')",
+                                        (role, schema)).fetchone()[0], role
+            for priv in ("SELECT", "UPDATE", "DELETE"):
+                assert not conn.execute("SELECT has_table_privilege(%s, %s, %s)",
+                                        (role, MARKS_TABLE, priv)).fetchone()[0], (role, priv)

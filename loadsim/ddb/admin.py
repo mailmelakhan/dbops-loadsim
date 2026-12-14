@@ -36,7 +36,9 @@ def _create(c, cfg: Config, db: str, short: str, key: str, throughput: dict) -> 
     c.create_table(TableName=name, KeySchema=[{"AttributeName": key, "KeyType": "HASH"}],
                    AttributeDefinitions=[{"AttributeName": key, "AttributeType": "S"}],
                    BillingMode="PROVISIONED", ProvisionedThroughput=throughput,
-                   Tags=[{"Key": tag["key"], "Value": tag["value"]}, {"Key": "app", "Value": "dbops-loadsim"}])
+                   Tags=[{"Key": tag["key"], "Value": tag["value"]}, {"Key": "app", "Value": "dbops-loadsim"},
+                         *({"Key": str(k), "Value": str(v)}
+                           for k, v in (cfg.db(db).options.get("extra_tags") or {}).items())])
     c.get_waiter("table_exists").wait(TableName=name, WaiterConfig={"Delay": 2, "MaxAttempts": 60})
     log.info("  created table %s (%s RCU / %s WCU)", name, throughput["ReadCapacityUnits"],
              throughput["WriteCapacityUnits"])

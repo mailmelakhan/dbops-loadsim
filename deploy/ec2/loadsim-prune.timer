@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly loadsim prune
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+Unit=loadsim-prune.service
+
+[Install]
+WantedBy=timers.target

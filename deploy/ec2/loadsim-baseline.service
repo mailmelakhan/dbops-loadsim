@@ -1,0 +1,22 @@
+[Unit]
+Description=DB Ops load simulator 24/7 baseline workload
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=__APP_DIR__/loadsim.env
+Environment=LOADSIM_LOG_DIR=__APP_DIR__/logs
+# on-failure, not always: a Stop from the UI's Baseline page ends the process cleanly (exit 0) and it stays
+# stopped until the next reboot. A crash, or databases not seeded yet, retries every minute.
+Restart=on-failure
+RestartSec=60
+# Exit 3 = another baseline (one started from the UI) is already running: not a failure, no retry.
+SuccessExitStatus=3
+# Wait until seeded: check fails until seed has created the users and the DynamoDB tables.
+ExecStartPre=__APP_DIR__/.venv/bin/python -m loadsim.cli check
+ExecStart=__APP_DIR__/.venv/bin/python -m loadsim.cli baseline
+
+[Install]
+WantedBy=multi-user.target
