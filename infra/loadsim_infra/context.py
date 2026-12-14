@@ -22,9 +22,9 @@ MIN_SUBNETS = 2
 _ENV_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _ACCOUNT = re.compile(r"^\d{12}$")
 _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
-_VPC = re.compile(r"^vpc-[0-9a-f]+$")
-_SUBNET = re.compile(r"^subnet-[0-9a-f]+$")
-_SG = re.compile(r"^sg-[0-9a-f]+$")
+_VPC = re.compile(r"^vpc-([0-9a-f]{8}|[0-9a-f]{17})$")
+_SUBNET = re.compile(r"^subnet-([0-9a-f]{8}|[0-9a-f]{17})$")
+_SG = re.compile(r"^sg-([0-9a-f]{8}|[0-9a-f]{17})$")
 _CLASS = re.compile(r"^[a-z][a-z0-9]*\.[a-z0-9]+$")   # t4g.micro, m7g.large
 
 

@@ -1,11 +1,15 @@
-"""The one stack: DbOpsLoadsim. Filled in by the network, database, secrets, host and edge modules."""
+"""The one stack: DbOpsLoadsim."""
 
 from __future__ import annotations
 
 import aws_cdk as cdk
+from aws_cdk import aws_ec2 as ec2
 from constructs import Construct
 
 from .context import LoadsimContext
+from .database import TestDatabase
+from .network import import_network
+from .secrets import LoadsimSecrets
 
 
 class LoadsimStack(cdk.Stack):
@@ -14,3 +18,8 @@ class LoadsimStack(cdk.Stack):
                          description="DB Ops load simulator: test RDS, simulator host, secrets, CloudFront link")
         cdk.Tags.of(self).add("app", "dbops-loadsim")
         self.ctx = ctx
+        self.network = import_network(self, ctx)
+        self.host_sg = ec2.SecurityGroup(self, "HostSecurityGroup", vpc=self.network.vpc, allow_all_outbound=True,
+                                         description="loadsim simulator host: 8501 from CloudFront only")
+        self.db = TestDatabase(self, "Database", network=self.network, ctx=ctx, host_sg=self.host_sg)
+        self.secrets = LoadsimSecrets(self, "Secrets", ctx=ctx, db=self.db)

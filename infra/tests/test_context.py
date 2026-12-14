@@ -22,12 +22,17 @@ def test_defaults():
 
 
 def test_string_forms():
-    c = ctx(appSubnetIds="subnet-a,subnet-b", dbSubnetIds='["subnet-c","subnet-d"]', enableDynamoDb="false",
-            agentSecurityGroupIds="sg-1")
-    assert c.app_subnet_ids == ("subnet-a", "subnet-b")
-    assert c.db_subnet_ids == ("subnet-c", "subnet-d")
+    c = ctx(appSubnetIds="subnet-0000000a, subnet-0000000b", dbSubnetIds='["subnet-0000000c","subnet-0000000d"]',
+            enableDynamoDb="false", agentSecurityGroupIds="sg-00000001")
+    assert c.app_subnet_ids == ("subnet-0000000a", "subnet-0000000b")
+    assert c.db_subnet_ids == ("subnet-0000000c", "subnet-0000000d")
     assert c.enable_dynamodb is False
-    assert c.agent_security_group_ids == ("sg-1",)
+    assert c.agent_security_group_ids == ("sg-00000001",)
+
+
+def test_malformed_ids_rejected():
+    with pytest.raises(ValueError, match="agentSecurityGroupIds"):
+        ctx(agentSecurityGroupIds="sg-1")
 
 
 def test_missing_vpc_id_names_key():
@@ -42,7 +47,7 @@ def test_bad_env_name():
 
 def test_subnets_need_two():
     with pytest.raises(ValueError, match="appSubnetIds"):
-        ctx(appSubnetIds=["subnet-a"])
+        ctx(appSubnetIds=["subnet-0000000a"])
 
 
 def test_bad_bool_names_key():
