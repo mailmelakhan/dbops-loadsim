@@ -100,7 +100,7 @@ Every refusal is still recorded as an `aborted` run plus an audit row.
 - `baseline.py`: Poisson arrivals × a daily sine curve (`workload.daily_multiplier`), per-profile weighted operation mixes, reconnecting worker threads. `ddb/baseline.py` is the DynamoDB counterpart.
 - `seed.py`: least-privilege roles (`app_owner`, `sim_rw`, `agent_ro` with no PII access, `agent_rw` as a member of `app_owner` for CREATE INDEX). Seed data is generated server-side.
 - `reset.py`: drops the demo indexes, truncates stress rows, resets `pg_stat_statements` and sweeps scrub instances.
-- `prune.py`: `loadsim prune` (admin, nightly on the CDK host) deletes baseline rows older than `prune.keep_days` but only above the per-table high-water mark `seed_database` writes to `loadsim_seed_marks` (seed rows carry old timestamps on purpose). Refused per database while a stress scenario runs. A new baseline-insert table needs a `PruneTarget`.
+- `prune.py`: `loadsim prune` (admin, nightly on the CDK host) deletes baseline rows older than `prune.keep_days` but only above the per-table high-water mark `seed_database` writes to `loadsim_admin.seed_marks` (admin-only schema) (seed rows carry old timestamps on purpose). Refused per database while a stress scenario runs. A new baseline-insert table needs a `PruneTarget`.
 - `observe.py` / `browse.py`: what the agent's probe would see, and the UI's Data page.
 - `aws.py`: thin `RdsProvider` and `CloudWatchProvider` wrappers. Tests inject fakes through the constructor's `client` argument or the provider arguments.
 - `ddb/`: the parallel DynamoDB implementation (`admin`: seed, GSI create/drop, reset, teardown; `common`: clients, tag/prefix/on-demand guards, error classification).

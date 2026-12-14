@@ -178,7 +178,7 @@ tables are created by `loadsim seed`, not CloudFormation, and keep costing about
    (owns the tables), `sim_rw` (SELECT/INSERT/UPDATE, no DELETE/DDL, connection limit 96%),
    `agent_ro` (pg_monitor, no access to PII columns, `pg_use_reserved_connections`) and
    `agent_rw` (member of `app_owner`, needed for `CREATE INDEX`). It also records each table's highest
-   id in `loadsim_seed_marks`, which `loadsim prune` never goes below.
+   id in `loadsim_admin.seed_marks` (admin-only schema), which `loadsim prune` never goes below.
 4. **Baseline**: `loadsim baseline`, running 24/7 (the CDK host's `loadsim-baseline` service). Start it
    at least 24 hours before a demo (7 days for the full baseline), and run `loadsim prune` nightly.
 5. **Scenarios**: started from the Scenarios page. The page writes a `sim_runs` row and starts

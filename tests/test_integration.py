@@ -120,7 +120,8 @@ def _admin(cfg, db):
 
 
 def _mark(conn, table):
-    return conn.execute("SELECT max_id FROM loadsim_seed_marks WHERE table_name = %s", (table,)).fetchone()[0]
+    from loadsim.prune import MARKS_TABLE
+    return conn.execute(f"SELECT max_id FROM {MARKS_TABLE} WHERE table_name = %s", (table,)).fetchone()[0]
 
 
 def test_seed_records_marks(cfg):
@@ -186,9 +187,32 @@ def test_prune_cascades_invoice_lines(cfg):
 def test_prune_without_marks_skips(cfg):
     from loadsim.prune import prune_database
     with _admin(cfg, "analytics-db") as conn:
-        conn.execute("DROP TABLE IF EXISTS loadsim_seed_marks")
+        from loadsim.prune import MARKS_TABLE
+        conn.execute(f"DROP TABLE IF EXISTS {MARKS_TABLE}")
         (before,) = conn.execute("SELECT count(*) FROM events").fetchone()
     r = prune_database(cfg, "analytics-db", keep_days=0)
     assert r["status"] == "skipped"
     with _admin(cfg, "analytics-db") as conn:
         assert conn.execute("SELECT count(*) FROM events").fetchone()[0] == before
+
+
+def test_seed_marks_stay_admin_only_after_reseed(cfg):
+    # setup_roles hands public tables to app_owner (agent_rw is a member) and grants sim_rw UPDATE on them;
+    # the marks must survive a re-seed untouchable by every app role, or prune could delete seed rows.
+    from loadsim.prune import MARKS_TABLE, record_seed_marks
+    from loadsim.seed import setup_roles
+    with _admin(cfg, "orders-db") as conn:
+        record_seed_marks(conn, "orders")
+        setup_roles(conn, cfg, "orders-db")          # what any later `loadsim seed` does
+        (admin,) = conn.execute("SELECT current_user").fetchone()
+        (owner,) = conn.execute("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass(%s)",
+                                (MARKS_TABLE,)).fetchone()
+        assert owner == admin
+        for role in ("sim_rw", "agent_ro", "agent_rw", "app_owner"):
+            if "." in MARKS_TABLE:
+                schema = MARKS_TABLE.split(".")[0]
+                assert not conn.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')",
+                                        (role, schema)).fetchone()[0], role
+            for priv in ("SELECT", "UPDATE", "DELETE"):
+                assert not conn.execute("SELECT has_table_privilege(%s, %s, %s)",
+                                        (role, MARKS_TABLE, priv)).fetchone()[0], (role, priv)

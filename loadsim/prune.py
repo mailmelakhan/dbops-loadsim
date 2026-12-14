@@ -1,6 +1,6 @@
 """Keep the Postgres test databases at their seeded size while the baseline runs 24/7.
 
-The baseline only ever inserts. ``loadsim seed`` records each table's highest id in ``loadsim_seed_marks``
+The baseline only ever inserts. ``loadsim seed`` records each table's highest id in ``loadsim_admin.seed_marks``
 (the seed's high-water mark). ``prune_database`` deletes rows above that mark that are older than
 ``keep_days``, so seed data (which carries historical timestamps on purpose) is never touched. Runs as the
 admin role, because ``sim_rw`` has no DELETE.
@@ -20,7 +20,11 @@ from .db import app_name, connect
 
 log = logging.getLogger(__name__)
 
-MARKS_TABLE = "loadsim_seed_marks"
+# Its own schema, owned by the admin user, with no USAGE for anyone else: setup_roles hands every table in
+# `public` to app_owner (agent_rw is a member) and grants sim_rw UPDATE there, and a lowered mark would let
+# prune delete seed rows.
+MARKS_SCHEMA = "loadsim_admin"
+MARKS_TABLE = f"{MARKS_SCHEMA}.seed_marks"
 APP_ROLES = ("sim_rw", "agent_ro", "agent_rw")
 # psycopg gives connection errors no SQLSTATE, so "database does not exist" (3D000) is matched by its message.
 _NO_DATABASE = re.compile(r'database "[^"]*" does not exist')
@@ -49,11 +53,14 @@ def _has_marks(conn) -> bool:
 def record_seed_marks(conn, profile: str, replace: bool = True) -> dict[str, int]:
     """Store each prune target's current max id. ``replace=False`` keeps marks that already exist, so a
     re-seed without --force doesn't turn baseline rows added since into "seed" rows."""
+    conn.execute(f"CREATE SCHEMA IF NOT EXISTS {MARKS_SCHEMA} AUTHORIZATION CURRENT_USER")
+    conn.execute(f"REVOKE ALL ON SCHEMA {MARKS_SCHEMA} FROM PUBLIC")
     conn.execute(f"CREATE TABLE IF NOT EXISTS {MARKS_TABLE} (table_name text PRIMARY KEY, "
                  "max_id bigint NOT NULL, recorded_at timestamptz NOT NULL DEFAULT now())")
     conn.execute(f"REVOKE ALL ON {MARKS_TABLE} FROM PUBLIC")
-    for role in APP_ROLES:
+    for role in (*APP_ROLES, "app_owner"):
         if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+            conn.execute(f'REVOKE ALL ON SCHEMA {MARKS_SCHEMA} FROM "{role}"')
             conn.execute(f'REVOKE ALL ON {MARKS_TABLE} FROM "{role}"')
     on_conflict = ("DO UPDATE SET max_id = EXCLUDED.max_id, recorded_at = now()" if replace else "DO NOTHING")
     marks = {}
