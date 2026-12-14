@@ -60,8 +60,9 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, config_path: str | os.PathLike):
+    def __init__(self, config_path: str | os.PathLike, env: str | None = None):
         self.config_path = str(config_path)
+        self.env = env or None          # Secrets Manager environment name; children get only the name
         self.jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
 
@@ -72,8 +73,13 @@ class JobManager:
         repo_root = str(Path(__file__).resolve().parent.parent)
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8",
                "PYTHONPATH": os.pathsep.join(p for p in (repo_root, os.environ.get("PYTHONPATH")) if p)}
+        env.pop("LOADSIM_ENV", None)
+        shown = list(args)
+        if self.env:
+            env["LOADSIM_ENV"] = self.env
+            shown = ["--env", self.env, *args]
         with open(log_path, "wb") as out:
-            out.write(f"$ loadsim {' '.join(args)}\n".encode())
+            out.write(f"$ loadsim {' '.join(shown)}\n".encode())
             out.flush()
             proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
         job = Job(job_id, label, kind, args, log_path, proc, run_id=run_id)
