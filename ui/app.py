@@ -2,7 +2,9 @@
 
     loadsim ui                      (or: streamlit run ui/app.py)
 
-Pages: Health · Scenarios · Baseline · Data · Setup. Every operation runs as a
+Pages: Health · Scenarios · Baseline · Data · Setup · Environments. The database
+environment is picked in the sidebar from AWS Secrets Manager (loadsim.environments),
+per browser session; secret values are never shown. Every operation runs as a
 `loadsim` process in the background (output in logs/), tracked in the ops store,
 so the same runs show up whether they were started here or from the terminal.
 """
@@ -13,6 +15,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # works even without `pip install -e .`
 
@@ -20,6 +23,8 @@ import pandas as pd  # noqa: E402
 import streamlit as st
 
 from loadsim import browse
+from loadsim import environments as envs
+from loadsim.environments import EnvSecretError
 from loadsim.config import credentials_for, load_config
 from loadsim.control import RunConflict
 from loadsim.jobs import Job, JobManager
@@ -48,24 +53,81 @@ LOOK_FOR = {
 
 # --- shared services -------------------------------------------------------------
 
+# Config, jobs and launcher are cached per environment name ("" = shell variables); each
+# browser session picks its environment in the sidebar (st.session_state["env"]).
+
 @st.cache_resource
+def _config_for(env: str):
+    return load_config(env=env)
+
+
+@st.cache_resource
+def _jobs_for(env: str) -> JobManager:
+    return JobManager(_config_for(env).path, env=env or None)
+
+
+@st.cache_resource
+def _launcher_for(env: str) -> Launcher:
+    return Launcher(_config_for(env), jobs=_jobs_for(env))
+
+
+def current_env() -> str:
+    return st.session_state.get("env", "")
+
+
 def get_config():
-    return load_config()
+    return _config_for(current_env())
 
 
-@st.cache_resource
 def get_jobs() -> JobManager:
-    return JobManager(get_config().path)
+    return _jobs_for(current_env())
 
 
-@st.cache_resource
 def get_launcher() -> Launcher:
-    return Launcher(get_config(), jobs=get_jobs())
+    return _launcher_for(current_env())
+
+
+def forget_environment_caches() -> None:
+    envs.clear_cache()
+    _config_for.clear()
+    _launcher_for.clear()
+    shell_config_usable.clear()
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def shell_config_usable() -> bool:
+    """True when the shell variables / LOADSIM_CONFIG describe usable databases (the old setenv.sh route)."""
+    from urllib.parse import urlparse
+    try:
+        cfg = load_config(env="")
+        if not cfg.postgres:
+            return False
+        for d in cfg.postgres:
+            spec = cfg.db(d).credentials.get("sim_rw") or {}
+            if spec.get("dsn"):
+                if not urlparse(spec["dsn"]).hostname:    # ${RDS_HOST} unset
+                    return False
+            elif not credentials_for(cfg, d, "sim_rw").host:   # secret_id: must exist and be readable
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def env_ready() -> bool:
+    return bool(current_env()) or shell_config_usable()
+
+
+def audit(event: str, outcome: str = "ok", details: dict | None = None) -> None:
+    try:
+        get_launcher().control.audit(current_user(), event, outcome, details=details)
+    except Exception:
+        pass
 
 
 @st.cache_data(ttl=60, show_spinner=False)
 def cached_identity(_stamp: float) -> dict:
-    return aws_identity(get_config())
+    return aws_identity(SimpleNamespace(region=envs.secrets_region()))
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -82,21 +144,26 @@ def current_user() -> str:
 
 
 def login_gate() -> bool:
-    """Shared-password sign-in, on when LOADSIM_UI_PASSWORD is set (hosted use)."""
-    import hmac
-
-    expected = os.environ.get("LOADSIM_UI_PASSWORD")
-    if not expected or st.session_state.get("authed"):
+    """Shared-password sign-in. The password is the signin_password in the dbops/loadsim/ui secret;
+    hosted (LOADSIM_HOSTED=1) without that secret, nobody can sign in."""
+    if st.session_state.get("authed"):
+        return True
+    state = envs.gate_state("signin")
+    if state == "open":
         return True
     st.title("🗄️ Load simulator")
+    if state == "disabled":
+        st.error(f"This UI is not configured: ask an admin to create the {envs.UI_SECRET_ID} secret "
+                 "with a signin_password.")
+        return False
     st.caption("DB Ops Agent prototype · sign in to continue")
     with st.form("login"):
         name = st.text_input("Your name", help="Shown in the run history next to what you start or stop")
         password = st.text_input("Password", type="password")
         if st.form_submit_button("Sign in", type="primary"):
-            if name.strip() and hmac.compare_digest(password.encode(), expected.encode()):
+            if name.strip() and envs.check_ui_password("signin", password):
                 st.session_state.update(authed=True, user=name.strip()[:60])
-                get_launcher().control.audit(name.strip()[:60], "ui.sign_in", "ok")
+                audit("ui.sign_in")
                 st.rerun()
             time.sleep(1.5)   # slows down password guessing
             st.error("Enter your name and the correct password.")
@@ -132,7 +199,6 @@ def stamp() -> float:
 # --- sidebar ---------------------------------------------------------------------
 
 def sidebar() -> str:
-    cfg = get_config()
     st.sidebar.title("🗄️ Load simulator")
     if st.session_state.get("authed"):
         c1, c2 = st.sidebar.columns([3, 2])
@@ -140,8 +206,7 @@ def sidebar() -> str:
         if c2.button("Sign out"):
             st.session_state.clear()
             st.rerun()
-    page = st.sidebar.radio("Page", ["Health", "Scenarios", "Baseline", "Data", "Setup"],
-                            label_visibility="collapsed")
+    page = st.sidebar.radio("Page", list(PAGES), label_visibility="collapsed")
     st.sidebar.divider()
 
     ident = cached_identity(stamp())
@@ -171,7 +236,17 @@ def sidebar() -> str:
             else:
                 st.error("Those keys didn't work either. Copy a fresh Option 1 block from the access portal.")
 
-    launcher = get_launcher()
+    environment_picker()
+    if not env_ready():
+        return page
+    try:
+        cfg = get_config()
+        launcher = get_launcher()
+    except EnvSecretError as exc:
+        st.sidebar.error(str(exc))
+        st.session_state["env"] = ""
+        forget_environment_caches()
+        return page
     if launcher.has_ops_store:
         st.sidebar.caption("Ops store: connected")
     else:
@@ -180,8 +255,53 @@ def sidebar() -> str:
         host = credentials_for(cfg, cfg.postgres[0], "sim_rw").host
     except Exception:
         host = "?"
-    st.sidebar.caption(f"Database host: `{host}`\n\nConfig: `{cfg.path.name}`")
+    where = f"Environment: `{cfg.env_name}`" if cfg.env_name else f"Environment: from shell variables (`{cfg.path.name}`)"
+    instance = cfg.db(cfg.postgres[0]).instance_id if cfg.postgres else "?"
+    st.sidebar.caption(f"{where}\n\nDatabase host: `{host}`\n\nRDS instance: `{instance}`")
     return page
+
+
+def environment_picker() -> None:
+    """Sidebar dropdown of the environments in Secrets Manager (names and descriptions only)."""
+    try:
+        listed, problem = envs.list_environments(), None
+    except EnvSecretError as exc:
+        listed, problem = [], str(exc)
+    names = [e["name"] for e in listed]
+    desc = {e["name"]: e["description"] for e in listed}
+    if "env" not in st.session_state:             # first visit in this browser session
+        single = names[0] if len(names) == 1 else None
+        st.session_state["env"] = next((c for c in (os.environ.get("LOADSIM_ENV"), envs.last_choice(), single)
+                                        if c and c in names), "")
+    cur = current_env()
+    if cur and cur not in names and not problem:   # deleted (e.g. by another admin)
+        st.sidebar.warning(f"Environment `{cur}` no longer exists.")
+        if envs.last_choice() == cur:
+            envs.remember_choice(None)
+        st.session_state["env"] = cur = ""
+        forget_environment_caches()
+    if problem:
+        st.sidebar.warning(problem)
+    options = ([""] if shell_config_usable() else []) + names
+    if cur and cur not in options:
+        options.append(cur)
+    if not options:
+        st.sidebar.info("No environments yet: add one on the **Environments** page.")
+        return
+    chosen = st.sidebar.selectbox(
+        "Environment", options, index=options.index(cur) if cur in options else None,
+        placeholder="Pick an environment",
+        format_func=lambda n: "From shell variables" if n == "" else (f"{n} — {desc[n]}" if desc.get(n) else n))
+    if chosen is None or chosen == cur:
+        return
+    running = _jobs_for(cur).running("scenario") + _jobs_for(cur).running("baseline")
+    if running and not st.sidebar.checkbox(
+            f"{len(running)} run(s) started here are still going in `{cur or 'shell variables'}`; they keep "
+            "running there. Switch anyway?"):
+        return
+    st.session_state["env"] = chosen
+    envs.remember_choice(chosen or None)
+    st.rerun()
 
 
 # --- Health ----------------------------------------------------------------------
@@ -555,7 +675,7 @@ def page_setup() -> None:
         task("Set up ops store", ["init-ops-store"])
     if not get_launcher().has_ops_store:
         if st.button("I've set up the ops store: reconnect"):
-            get_launcher.clear()
+            _launcher_for.clear()
             st.rerun()
 
     st.subheader("2 · Fill with data")
@@ -608,8 +728,159 @@ def page_setup() -> None:
     live_log(jobs.jobs[chosen], key=chosen)
 
 
+# --- Environments ----------------------------------------------------------------
+
+def admin_unlocked() -> bool:
+    """Editing environments needs the admin_password from the dbops/loadsim/ui secret, when one is set."""
+    state = envs.gate_state("admin")
+    if state == "disabled":
+        st.warning(f"Editing is disabled: this hosted UI has no admin password ({envs.UI_SECRET_ID} secret).")
+        return False
+    if state == "open":
+        return True
+    if st.session_state.get("admin"):
+        if st.button("Lock editing"):
+            st.session_state.pop("admin", None)
+            st.rerun()
+        return True
+    with st.form("admin-unlock"):
+        pw = st.text_input("Admin password", type="password", key="admin-pw")
+        if st.form_submit_button("Unlock editing"):
+            if envs.check_ui_password("admin", pw):
+                st.session_state["admin"] = True
+                audit("ui.admin_unlock")
+                st.rerun()
+            time.sleep(1.5)
+            audit("ui.admin_unlock", "failed")
+            st.error("Wrong admin password.")
+    return False
+
+
+def _env_fields(prefix: str, v: dict | None) -> dict:
+    """Form fields for an environment. Passwords are never pre-filled."""
+    v = v or {}
+    keep = "Leave blank to keep the current password." if v else None
+    c = st.columns(2)
+    out = {
+        "host": c[0].text_input("Host (RDS endpoint)", v.get("host", ""), key=f"{prefix}-host"),
+        "port": int(c[1].number_input("Port", 1, 65535, int(v.get("port", 5432)), key=f"{prefix}-port")),
+        "instance_id": c[0].text_input("RDS instance id", v.get("instance_id", ""), key=f"{prefix}-iid"),
+        "region": c[1].text_input("AWS region", v.get("region") or envs.secrets_region(), key=f"{prefix}-region"),
+        "admin_user": c[0].text_input("Admin user", v.get("admin_user", "postgres"), key=f"{prefix}-auser"),
+        "admin_password": c[1].text_input("Admin password", "", type="password", key=f"{prefix}-apw", help=keep),
+        "app_password": c[0].text_input("App password (sim_rw, agent_ro, agent_rw)", "", type="password",
+                                        key=f"{prefix}-ppw", help=keep or "Seed gives the three app users this password."),
+        "table_prefix": c[1].text_input("DynamoDB table prefix", v.get("table_prefix", "loadsim-"), key=f"{prefix}-tp"),
+    }
+    out["dynamodb"] = st.checkbox("Also use DynamoDB (tables with the prefix above)", bool(v.get("dynamodb")),
+                                  key=f"{prefix}-ddb")
+    return out
+
+
+def _save_environment(name: str, values: dict, description: str, create: bool) -> None:
+    try:
+        envs.save_environment(name, values, description, create=create)
+    except EnvSecretError as exc:
+        st.error(str(exc))
+        return
+    forget_environment_caches()
+    audit(f"env.{'create' if create else 'update'}", details={"env": name})
+    msg = f"Saved environment `{name}`."
+    if values.get("dynamodb"):
+        others = envs.prefix_in_use(values.get("table_prefix") or "loadsim-", except_name=name)
+        if others:
+            msg += (f" Warning: {', '.join(others)} use the same DynamoDB table prefix, so they share tables "
+                    "(seed --force, reset and teardown affect both).")
+    st.session_state["env_msg"] = msg
+    st.session_state["env_saved"] = name
+    st.rerun()
+
+
+def page_environments() -> None:
+    st.header("Environments")
+    st.caption(f"Each environment is one AWS Secrets Manager secret ({envs.ENV_PREFIX}<name>, tagged "
+               f"{envs.ENV_TAG[0]}={envs.ENV_TAG[1]}) holding the connection details for one RDS instance. "
+               "Passwords stay in Secrets Manager and are never shown here.")
+    try:
+        listed = envs.list_environments()
+    except EnvSecretError as exc:
+        st.warning(str(exc))
+        return
+    rows, values = [], {}
+    for e in listed:
+        try:
+            v = values[e["name"]] = envs.load_environment(e["name"])
+            rows.append({"name": e["name"], "description": e["description"], "host": v["host"], "port": v["port"],
+                         "instance id": v["instance_id"], "region": v["region"],
+                         "DynamoDB": f"on ({v['table_prefix']}*)" if v["dynamodb"] else "off",
+                         "last changed": (e["last_changed"].astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                                          if e["last_changed"] else "")})
+        except EnvSecretError as exc:
+            rows.append({"name": e["name"], "description": e["description"], "host": f"problem: {exc}"})
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    else:
+        st.info("No environments yet. Add one below (or create the secret with the AWS CLI; see the README).")
+    if msg := st.session_state.pop("env_msg", None):
+        (st.warning if "Warning" in msg else st.success)(msg)
+    saved = st.session_state.get("env_saved")
+    if saved:
+        if st.button(f"Check connections for `{saved}`"):
+            job = _jobs_for(saved).spawn(f"Check connections ({saved})", ["check"], kind="task")
+            st.session_state["env_check_job"] = (saved, job.id)
+        if st.session_state.get("env_check_job"):
+            env_name, job_id = st.session_state["env_check_job"]
+            job = _jobs_for(env_name).jobs.get(job_id)
+            if job:
+                live_log(job, key=job_id)
+
+    if not admin_unlocked():
+        return
+    add, edit, delete = st.tabs(["Add", "Edit", "Delete"])
+    with add, st.form("env-add", clear_on_submit=False):
+        name = st.text_input("Name", key="add-name", help="Letters, digits, '-' and '_'; becomes "
+                             f"{envs.ENV_PREFIX}<name>")
+        description = st.text_input("Description (shown in the dropdown)", key="add-desc")
+        fields = _env_fields("add", None)
+        if st.form_submit_button("Create environment", type="primary"):
+            _save_environment(name.strip(), fields, description.strip(), create=True)
+    names = [e["name"] for e in listed]
+    if not names:
+        return
+    with edit:
+        target = st.selectbox("Environment to edit", names, key="edit-target")
+        with st.form(f"env-edit-{target}"):
+            current_desc = next((e["description"] for e in listed if e["name"] == target), "")
+            description = st.text_input("Description", current_desc, key=f"edit-desc-{target}")
+            fields = _env_fields(f"edit-{target}", values.get(target) or {})
+            if st.form_submit_button("Save changes", type="primary"):
+                _save_environment(target, fields, description.strip(), create=False)
+    with delete:
+        target = st.selectbox("Environment to delete", names, key="del-target")
+        st.caption("The secret is scheduled for deletion with a 7-day recovery window (restorable in the AWS console).")
+        sure = st.checkbox(f"Yes, delete `{target}`", key=f"del-sure-{target}")
+        if st.button("Delete environment", disabled=not sure, key="del-btn"):
+            try:
+                envs.delete_environment(target)
+            except EnvSecretError as exc:
+                st.error(str(exc))
+                return
+            audit("env.delete", details={"env": target})
+            if current_env() == target:
+                st.session_state["env"] = ""
+            if envs.last_choice() == target:
+                envs.remember_choice(None)
+            forget_environment_caches()
+            st.session_state["env_msg"] = f"Deleted environment `{target}`."
+            st.rerun()
+
+
 PAGES = {"Health": page_health, "Scenarios": page_scenarios, "Baseline": page_baseline,
-         "Data": page_data, "Setup": page_setup}
+         "Data": page_data, "Setup": page_setup, "Environments": page_environments}
 
 if __name__ == "__main__" and login_gate():
-    PAGES[sidebar()]()
+    chosen_page = sidebar()
+    if chosen_page != "Environments" and not env_ready():
+        st.info("Pick an environment in the sidebar, or add one on the Environments page.")
+    else:
+        PAGES[chosen_page]()
