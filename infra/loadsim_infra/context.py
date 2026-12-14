@@ -123,6 +123,9 @@ class LoadsimContext:
                 raise ValueError(f"{key}: {value!r} is not an instance type like t4g.small")
 
         waf = _bool("wafRateLimit", get("wafRateLimit"), False)
+        if waf and region != "us-east-1":
+            raise ValueError(f"wafRateLimit: CloudFront web ACLs can only be created in us-east-1, and this stack "
+                             f"deploys to {region}; leave wafRateLimit off (or deploy in us-east-1)")
         return cls(
             account=account,
             region=region,

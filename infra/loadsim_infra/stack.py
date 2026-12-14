@@ -10,6 +10,7 @@ from constructs import Construct
 
 from .context import LoadsimContext
 from .database import TestDatabase
+from .edge import UiDistribution
 from .host import SimulatorHost
 from .network import import_network
 from .secrets import LoadsimSecrets
@@ -29,3 +30,18 @@ class LoadsimStack(cdk.Stack):
         self.secrets = LoadsimSecrets(self, "Secrets", ctx=ctx, db=self.db)
         self.host = SimulatorHost(self, "Host", ctx=ctx, network=self.network, security_group=self.host_sg,
                                   repo_root=repo_root)
+        self.edge = UiDistribution(self, "Ui", ctx=ctx, host=self.host.instance)
+        self._outputs()
+
+    def _outputs(self) -> None:
+        out = {
+            "UiUrl": (f"https://{self.edge.distribution.distribution_domain_name}",
+                      "Share this link; sign in with signin_password from the UiSecretName secret"),
+            "RdsEndpoint": (self.db.instance.db_instance_endpoint_address, "Test database endpoint (private)"),
+            "RdsInstanceId": (self.db.instance.instance_identifier, "Test database instance id"),
+            "EnvironmentSecretName": (self.secrets.env_secret.secret_name, "The environment the UI lists"),
+            "UiSecretName": (self.secrets.ui_secret.secret_name, "UI sign-in and admin passwords"),
+            "HostInstanceId": (self.host.instance.instance_id, "aws ssm start-session --target <this>"),
+        }
+        for name, (value, description) in out.items():
+            cdk.CfnOutput(self, name, value=value, description=description)
