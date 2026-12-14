@@ -11,9 +11,9 @@ from loadsim_infra.context import LoadsimContext
 from loadsim_infra.stack import LoadsimStack
 
 
-def build(**overrides) -> tuple[LoadsimStack, Template]:
+def build(repo_root=None, **overrides) -> tuple[LoadsimStack, Template]:
     app = make_app(**overrides)
-    stack = LoadsimStack(app, "DbOpsLoadsim", ctx=LoadsimContext.from_app(app))
+    stack = LoadsimStack(app, "DbOpsLoadsim", ctx=LoadsimContext.from_app(app), repo_root=repo_root)
     return stack, Template.from_stack(stack)
 
 

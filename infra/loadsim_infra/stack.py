@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import aws_cdk as cdk
 from aws_cdk import aws_ec2 as ec2
 from constructs import Construct
 
 from .context import LoadsimContext
 from .database import TestDatabase
+from .host import SimulatorHost
 from .network import import_network
 from .secrets import LoadsimSecrets
 
 
 class LoadsimStack(cdk.Stack):
-    def __init__(self, scope: Construct, construct_id: str, *, ctx: LoadsimContext) -> None:
+    def __init__(self, scope: Construct, construct_id: str, *, ctx: LoadsimContext,
+                 repo_root: Path | None = None) -> None:
         super().__init__(scope, construct_id, env=ctx.env, stack_name=construct_id,
                          description="DB Ops load simulator: test RDS, simulator host, secrets, CloudFront link")
         cdk.Tags.of(self).add("app", "dbops-loadsim")
@@ -23,3 +27,5 @@ class LoadsimStack(cdk.Stack):
                                          description="loadsim simulator host: 8501 from CloudFront only")
         self.db = TestDatabase(self, "Database", network=self.network, ctx=ctx, host_sg=self.host_sg)
         self.secrets = LoadsimSecrets(self, "Secrets", ctx=ctx, db=self.db)
+        self.host = SimulatorHost(self, "Host", ctx=ctx, network=self.network, security_group=self.host_sg,
+                                  repo_root=repo_root)

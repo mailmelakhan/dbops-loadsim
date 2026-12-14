@@ -57,6 +57,12 @@ def fake_vpc(region: str = REGION) -> dict:
     }
 
 
+def prefix_list_lookup_key(region: str = REGION) -> str:
+    return (f"cc-api-provider:account={ACCOUNT}:expectedMatchCount=exactly-one:propertiesToReturn.0=PrefixListId:"
+            f"propertyMatch.PrefixListName=com.amazonaws.global.cloudfront.origin-facing:region={region}:"
+            "typeName=AWS$:$:EC2$:$:PrefixList")
+
+
 FEATURE_FLAGS = json.loads((Path(__file__).parents[1] / "cdk.json").read_text())["context"]
 
 
@@ -70,6 +76,7 @@ def base_context(**overrides) -> dict:
         "appSubnetIds": list(APP),
         "dbSubnetIds": list(DB),
         vpc_lookup_key(region=region): fake_vpc(region),
+        prefix_list_lookup_key(region): [{"PrefixListId": PREFIX_LIST_ID}],
     }
     for key, value in overrides.items():
         if value is None:
