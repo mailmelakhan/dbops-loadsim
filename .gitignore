@@ -13,3 +13,8 @@ __pycache__/
 logs/
 *.zip
 *.egg-info/
+
+# CDK app (infra/)
+infra/cdk.out/
+infra/cdk.context.json
+infra/.venv/

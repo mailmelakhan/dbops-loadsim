@@ -1,0 +1,13 @@
+{
+  "account": "123456789012",
+  "region": "us-east-2",
+  "vpcId": "vpc-0123456789abcdef0",
+  "appSubnetIds": ["subnet-0bbbbbbbbbbbbbbb1", "subnet-0bbbbbbbbbbbbbbb2"],
+  "dbSubnetIds": ["subnet-0ccccccccccccccc1", "subnet-0ccccccccccccccc2"],
+  "agentSecurityGroupIds": [],
+  "envName": "aws",
+  "dbInstanceClass": "t4g.micro",
+  "hostInstanceType": "t4g.small",
+  "enableDynamoDb": true,
+  "wafRateLimit": false
+}
