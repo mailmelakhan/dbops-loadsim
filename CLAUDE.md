@@ -17,6 +17,7 @@ uv sync                                 # create/refresh .venv (UI + test tools)
 uv run pytest tests/test_unit.py        # no DB/AWS needed (providers are faked)
 uv run pytest tests/test_unit.py::test_duration_is_capped     # one test
 uv run pytest tests/test_ddb.py         # DynamoDB via moto
+(cd infra && uv run pytest)             # CDK stack tests (own uv project, no AWS calls)
 LOADSIM_TEST_PG=1 LOADSIM_LOCAL=1 LOADSIM_CONFIG=config/loadsim.local.yaml uv run pytest -m integration
                                         # needs local PostgreSQL 16 with pg_stat_statements preloaded
 
@@ -99,6 +100,7 @@ Every refusal is still recorded as an `aborted` run plus an audit row.
 - `baseline.py`: Poisson arrivals × a daily sine curve (`workload.daily_multiplier`), per-profile weighted operation mixes, reconnecting worker threads. `ddb/baseline.py` is the DynamoDB counterpart.
 - `seed.py`: least-privilege roles (`app_owner`, `sim_rw`, `agent_ro` with no PII access, `agent_rw` as a member of `app_owner` for CREATE INDEX). Seed data is generated server-side.
 - `reset.py`: drops the demo indexes, truncates stress rows, resets `pg_stat_statements` and sweeps scrub instances.
+- `prune.py`: `loadsim prune` (admin, nightly on the CDK host) deletes baseline rows older than `prune.keep_days` but only above the per-table high-water mark `seed_database` writes to `loadsim_seed_marks` (seed rows carry old timestamps on purpose). Refused per database while a stress scenario runs. A new baseline-insert table needs a `PruneTarget`.
 - `observe.py` / `browse.py`: what the agent's probe would see, and the UI's Data page.
 - `aws.py`: thin `RdsProvider` and `CloudWatchProvider` wrappers. Tests inject fakes through the constructor's `client` argument or the provider arguments.
 - `ddb/`: the parallel DynamoDB implementation (`admin`: seed, GSI create/drop, reset, teardown; `common`: clients, tag/prefix/on-demand guards, error classification).
@@ -110,4 +112,5 @@ Every refusal is still recorded as an `aborted` run plus an audit row.
 - Scenarios may only use `sim_rw`. That role has no DELETE, TRUNCATE or DDL, so cleanup belongs in `reset.py` (admin), not in a scenario.
 - `cli.entry()` turns `GuardError`, `RunConflict`, `ValueError` and `KeyError` into a `refused: ...` message with exit code 2. The installed `loadsim` script in `pyproject.toml` points at `cli:main` instead, so those errors show up as tracebacks.
 - Exit codes: `loadsim run` returns 0 for `completed`/`stopped` and 2 otherwise. `loadsim check` returns 1 if any check fails.
-- Deployment files live in `deploy/`: the Dockerfile (installs from `uv.lock` with `uv sync --locked --no-dev --extra ui`; regenerate the lock after changing dependencies or the image build fails), docker-compose, Terraform (ECS, IAM, parameter group with `pg_stat_statements`, `max_connections=100`, `reserved_connections=5`) and `deploy/ec2/` (systemd UI service on Amazon Linux 2023).
+- Deployment files live in `deploy/`: the Dockerfile (installs from `uv.lock` with `uv sync --locked --no-dev --extra ui`; regenerate the lock after changing dependencies or the image build fails), docker-compose, and `deploy/ec2/` (`setup.sh [--non-interactive]` plus systemd units `loadsim-ui`, `loadsim-baseline` (waits for `loadsim check`), `loadsim-prune.service`/`.timer`).
+- `infra/` is a separate uv project: the AWS CDK app (`aws-cdk-lib==2.278.0`, pattern from the db-ops repo) with one stack, `DbOpsLoadsim`, in the existing DB Ops VPC: RDS (parameter group with `pg_stat_statements`, `max_connections=100`, `reserved_connections=5`; the only resource tagged `dbops:simulation`/`dbops:managed`), a private EC2 host that gets the repo as an S3 asset (`REPO_ASSET_EXCLUDES` keeps credentials out) and runs `setup.sh --non-interactive`, generated secrets (`dbops/loadsim/env/<envName>` with dynamic references, `dbops/loadsim/ui`) and a CloudFront VPC origin. All context is parsed in `infra/loadsim_infra/context.py`; tests fake the VPC and prefix-list lookups in `infra/tests/infra_fakes.py`. Deploy with `npx aws-cdk@2 deploy` from `infra/`.

@@ -59,3 +59,9 @@ def test_setup_sh_non_interactive_installs_all_units():
     for name in ("loadsim-ui.service", "loadsim-baseline.service", "loadsim-prune.service", "loadsim-prune.timer"):
         assert name in text
     assert "enable --now loadsim-ui loadsim-baseline loadsim-prune.timer" in text
+
+
+def test_no_terraform_left():
+    assert not (ROOT / "deploy" / "terraform").exists()
+    readme = (ROOT / "README.md").read_text()
+    assert "infra/" in readme and "cdk deploy" in readme and "loadsim.tf" not in readme
