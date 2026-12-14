@@ -58,7 +58,10 @@ def test_setup_sh_non_interactive_installs_all_units():
     assert "--non-interactive" in text
     for name in ("loadsim-ui.service", "loadsim-baseline.service", "loadsim-prune.service", "loadsim-prune.timer"):
         assert name in text
-    assert "enable --now loadsim-ui loadsim-baseline loadsim-prune.timer" in text
+    # The baseline's ExecStartPre (loadsim check) fails until seeded: --no-block keeps that from failing setup.
+    assert "enable --now loadsim-ui loadsim-prune.timer" in text
+    assert "enable --now --no-block loadsim-baseline" in text
+    assert "enable --now loadsim-ui loadsim-baseline" not in text
 
 
 def test_no_terraform_left():

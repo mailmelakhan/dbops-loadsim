@@ -99,11 +99,16 @@ class SimulatorHost(Construct):
             f"printf 'LOADSIM_HOSTED=1\\nAWS_REGION={region}\\nLOADSIM_ENV={ctx.env_name}\\n' > {APP_DIR}/loadsim.env",
             f"chmod 600 {APP_DIR}/loadsim.env",
             f"chown -R {SERVICE_USER}:{SERVICE_USER} {APP_DIR}",
-            # setup.sh installs units with sudo tee and starts them with sudo systemctl; nothing else.
+            # setup.sh installs units with sudo tee and starts them with sudo systemctl. The rule is temporary:
+            # the UI runs as this user, so it must not keep root. It is removed even if setup.sh fails.
             f"echo '{SERVICE_USER} ALL=(root) NOPASSWD: /usr/bin/systemctl, /usr/bin/tee /etc/systemd/system/*' "
             f"> /etc/sudoers.d/{SERVICE_USER}",
             f"chmod 440 /etc/sudoers.d/{SERVICE_USER}",
+            "set +e",
             f"sudo -u {SERVICE_USER} -H bash -c 'cd {APP_DIR} && bash deploy/ec2/setup.sh --non-interactive'",
+            "rc=$?",
+            f"rm -f /etc/sudoers.d/{SERVICE_USER}",
+            'exit "$rc"',
         )
 
         self.instance = ec2.Instance(

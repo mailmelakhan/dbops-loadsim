@@ -48,7 +48,10 @@ done
 sudo systemctl daemon-reload
 
 if [ "$NON_INTERACTIVE" = 1 ]; then
-  sudo systemctl enable --now loadsim-ui loadsim-baseline loadsim-prune.timer
+  sudo systemctl enable --now loadsim-ui loadsim-prune.timer
+  # --no-block: until the databases are seeded the baseline's ExecStartPre (loadsim check) fails and systemd
+  # retries every minute; that must not fail this script (and the instance's user data).
+  sudo systemctl enable --now --no-block loadsim-baseline
   echo "==> Started loadsim-ui, loadsim-baseline and loadsim-prune.timer"
   exit 0
 fi

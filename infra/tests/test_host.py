@@ -115,6 +115,17 @@ def test_user_data_installs_and_holds_no_secret(synth):
     assert "password" not in ud.lower() and "{{resolve:" not in ud
 
 
+def test_sudo_rule_removed_after_setup_even_on_failure(synth):
+    _, t = synth
+    ud = _user_data(t)
+    setup = ud.index("setup.sh --non-interactive")
+    removal = ud.index("rm -f /etc/sudoers.d/loadsim")
+    assert removal > setup
+    between = ud[setup:removal]
+    assert "rc=$?" in between and "set +e" in ud[:setup]   # setup failing must not skip the removal
+    assert ud.rstrip().endswith('exit "$rc"')
+
+
 def test_code_change_replaces_instance(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "f.txt").write_text("one")
