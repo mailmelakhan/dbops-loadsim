@@ -1,0 +1,16 @@
+[Unit]
+Description=DB Ops load simulator web UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=__APP_DIR__/loadsim.env
+Environment=LOADSIM_LOG_DIR=__APP_DIR__/logs
+ExecStart=__APP_DIR__/.venv/bin/python -m streamlit run ui/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --browser.gatherUsageStats false --client.toolbarMode minimal
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

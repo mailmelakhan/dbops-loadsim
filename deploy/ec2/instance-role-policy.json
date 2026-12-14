@@ -1,0 +1,31 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadRdsAndTags",
+      "Effect": "Allow",
+      "Action": ["rds:DescribeDBInstances", "rds:ListTagsForResource"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadMetrics",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:GetMetricStatistics", "cloudwatch:GetMetricData"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SimulatorDynamoDbTablesOnly",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:TagResource",
+        "dynamodb:CreateTable", "dynamodb:UpdateTable", "dynamodb:DeleteTable",
+        "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:BatchWriteItem",
+        "dynamodb:Query", "dynamodb:Scan", "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/loadsim-*",
+        "arn:aws:dynamodb:*:*:table/loadsim-*/index/*"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+# Local development: one PostgreSQL 16 holding orders/billing/analytics + the ops store,
+# the baseline workload, and the Simulator page on http://localhost:8501
+#
+#   docker compose -f deploy/docker-compose.yml up -d postgres
+#   docker compose -f deploy/docker-compose.yml run --rm seed
+#   docker compose -f deploy/docker-compose.yml up -d baseline ui
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres
+    command: >
+      postgres -c shared_preload_libraries=pg_stat_statements
+               -c max_connections=100 -c reserved_connections=5
+               -c track_activity_query_size=4096
+    ports: ["5432:5432"]
+    volumes:
+      - ./init-local.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+
+  seed:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    environment: &env
+      LOADSIM_LOCAL: "1"
+      LOADSIM_CONFIG: /app/config/loadsim.local.yaml
+      PGHOST: postgres
+      PGPASSWORD: postgres
+    command: sh -c "loadsim seed && loadsim init-ops-store"
+    depends_on: {postgres: {condition: service_healthy}}
+    profiles: [tools]
+
+  baseline:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    environment: *env
+    command: ["loadsim", "baseline"]
+    restart: unless-stopped
+    depends_on: {postgres: {condition: service_healthy}}
+
+  ui:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    environment:
+      <<: *env
+      PYTHONPATH: /app
+    command: ["streamlit", "run", "ui/app.py", "--server.address=0.0.0.0", "--server.headless=true", "--client.toolbarMode=minimal"]
+    ports: ["8501:8501"]
+    depends_on: {postgres: {condition: service_healthy}}

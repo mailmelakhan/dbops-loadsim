@@ -1,0 +1,90 @@
+# Local development: three databases on one PostgreSQL 16 (docker compose or a local server).
+# Run with LOADSIM_LOCAL=1 so the RDS tag check is replaced by the local_hosts allowlist.
+region: us-east-1
+
+ops_store:
+  enabled: true
+  dsn: postgresql://postgres:${PGPASSWORD:-postgres}@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/opsstore
+
+databases:
+  orders-db:
+    instance_id: orders-db
+    profile: orders
+    dbname: orders
+    credentials:
+      sim_rw:   {dsn: "postgresql://sim_rw:sim_rw_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/orders"}
+      agent_ro: {dsn: "postgresql://agent_ro:agent_ro_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/orders"}
+      agent_rw: {dsn: "postgresql://agent_rw:agent_rw_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/orders"}
+      admin:    {dsn: "postgresql://postgres:${PGPASSWORD:-postgres}@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/orders"}
+  billing-db:
+    instance_id: billing-db
+    profile: billing
+    dbname: billing
+    credentials:
+      sim_rw:   {dsn: "postgresql://sim_rw:sim_rw_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/billing"}
+      agent_ro: {dsn: "postgresql://agent_ro:agent_ro_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/billing"}
+      agent_rw: {dsn: "postgresql://agent_rw:agent_rw_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/billing"}
+      admin:    {dsn: "postgresql://postgres:${PGPASSWORD:-postgres}@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/billing"}
+  analytics-db:
+    instance_id: analytics-db
+    profile: analytics
+    dbname: analytics
+    credentials:
+      sim_rw:   {dsn: "postgresql://sim_rw:sim_rw_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/analytics"}
+      agent_ro: {dsn: "postgresql://agent_ro:agent_ro_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/analytics"}
+      agent_rw: {dsn: "postgresql://agent_rw:agent_rw_pw@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/analytics"}
+      admin:    {dsn: "postgresql://postgres:${PGPASSWORD:-postgres}@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/analytics"}
+
+  # Second engine: DynamoDB. Three tables (loadsim-orders, -counters, -events), created by
+  # `loadsim seed`, in PROVISIONED mode so the scenarios can show throttling. No network setup
+  # needed: it is reached over HTTPS with your AWS access keys.
+  orders-ddb:
+    enabled: ${LOADSIM_DYNAMODB:-false}   # off until you set LOADSIM_DYNAMODB=true
+    engine: dynamodb
+    profile: ddb_orders
+    table_prefix: loadsim-
+    endpoint_url: ${DDB_ENDPOINT:-}       # empty = real AWS; set for DynamoDB Local / tests
+    capacity:      {read: 10, write: 10}  # normal running capacity (cents per day)
+    seed_capacity: {read: 25, write: 200} # only while seeding, then lowered again
+    seed: {customers: 2000, orders: 20000}
+
+guard:
+  required_tag: {key: "dbops:simulation", value: allowed}
+  required_role: sim_rw
+  local_hosts: [127.0.0.1, localhost, postgres]
+  default_duration_minutes: 20
+  max_duration_minutes: 60
+  storage_stop_pct: 92
+  storage_unknown_abort_seconds: 120
+  connection_headroom: 4
+  heartbeat_stale_seconds: 120
+
+seed:
+  orders:    {customers: 50000, orders: ${SEED_ORDERS:-500000}}
+  billing:   {invoices: 50000, max_lines_per_invoice: 5, audit_events: 50000}
+  analytics: {events: 200000, rollup_days: 90,
+              metrics: [page_view, signup, checkout, search, add_to_cart, login, logout, error]}
+
+baseline:
+  ops_per_sec: {orders-db: 4.0, billing-db: 3.0, analytics-db: 6.0, orders-ddb: 2.0}
+  workers_per_db: 2
+  daily_amplitude: 0.4
+  peak_hour_utc: 14
+  jitter: 0.15
+  stats_interval_seconds: 15
+
+scenarios:
+  cpu_spike:        {db: orders-db,    sessions_min: 4, sessions_max: 8, ramp_seconds: 20}
+  storage_growth:   {db: billing-db,   mb_per_minute: 120, row_kb: 64, prefill_to_pct: 0}
+  connection_storm: {db: analytics-db, target_pct: 95, ramp_seconds: 10}
+  long_transaction: {db: analytics-db, hold_minutes: 1, rows_to_lock: 100}
+  lock_contention:  {db: analytics-db, sessions: 12, hot_rows: 2, hold_ms: 500}
+  ddb_scan_spike:     {db: orders-ddb}
+  ddb_write_throttle: {db: orders-ddb}
+  ddb_hot_key:        {db: orders-ddb}
+
+metrics:
+  publish: false
+
+launcher:
+  mode: local

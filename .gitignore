@@ -1,0 +1,15 @@
+# Secrets: never commit these
+setenv.ps1
+setenv.sh
+loadsim.env
+*.env
+!deploy/ec2/loadsim.env.example
+
+# Local environment and generated files
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+*.zip
+*.egg-info/

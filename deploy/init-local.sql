@@ -1,0 +1,4 @@
+CREATE DATABASE orders;
+CREATE DATABASE billing;
+CREATE DATABASE analytics;
+CREATE DATABASE opsstore;
