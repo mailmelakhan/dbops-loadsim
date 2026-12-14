@@ -8,7 +8,9 @@ User=__USER__
 WorkingDirectory=__APP_DIR__
 EnvironmentFile=__APP_DIR__/loadsim.env
 Environment=LOADSIM_LOG_DIR=__APP_DIR__/logs
-ExecStart=__APP_DIR__/.venv/bin/python -m streamlit run ui/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --browser.gatherUsageStats false --client.toolbarMode minimal
+# CORS/XSRF off: behind CloudFront the Host header is the instance's, so Streamlit's same-origin WebSocket
+# check would refuse every browser. Sign-in still needs the dbops/loadsim/ui password.
+ExecStart=__APP_DIR__/.venv/bin/python -m streamlit run ui/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --browser.gatherUsageStats false --client.toolbarMode minimal --server.enableCORS false --server.enableXsrfProtection false
 Restart=always
 RestartSec=5
 
