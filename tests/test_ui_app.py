@@ -101,3 +101,15 @@ def test_picker_lists_environments_and_hides_secrets(aws):
     all_text = texts(at)
     assert "h.example.com" in all_text
     assert ADMIN_PW not in all_text and APP_PW not in all_text
+
+
+def test_edit_elsewhere_is_picked_up(aws):
+    make_env("dev")
+    at = run()
+    assert "h.example.com" in texts(at)
+    sm().put_secret_value(SecretId="dbops/loadsim/env/dev", SecretString=json.dumps(
+        {"host": "moved.example.com", "instance_id": "i1", "admin_password": ADMIN_PW, "app_password": APP_PW}))
+    E.clear_cache()                       # stands in for the 60 s value cache expiring
+    at.run()
+    assert not at.exception
+    assert "moved.example.com" in texts(at)

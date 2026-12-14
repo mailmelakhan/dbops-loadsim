@@ -135,7 +135,17 @@ def load_config(path: str | os.PathLike | None = None, env: str | None = None) -
         p = Path(path or os.environ.get("LOADSIM_CONFIG") or DEFAULT_PATH)
         variables = os.environ
     # Expand ${VAR} in the text first so numeric settings can come from the environment.
-    raw = yaml.safe_load(_expand(p.read_text(), variables)) or {}
+    text = _expand(p.read_text(), variables)
+    if env_name:
+        try:
+            raw = yaml.safe_load(text) or {}
+        except yaml.YAMLError:
+            # PyYAML quotes the failing line, which can hold an (encoded) password: never show it.
+            from .environments import EnvSecretError
+            raise EnvSecretError(f"environment {env_name!r}: a value breaks the config template "
+                                 "(check host, instance_id and table_prefix)") from None
+    else:
+        raw = yaml.safe_load(text) or {}
     cfg = Config(raw=raw, path=p, env_name=env_name)
     for name, d in (raw.get("databases") or {}).items():
         if str(d.get("enabled", True)).strip().lower() in ("false", "0", "no", "off", ""):
@@ -163,10 +173,12 @@ def _secret_json(secret_id: str, region: str) -> dict:
     return json.loads(sm.get_secret_value(SecretId=secret_id)["SecretString"])
 
 
-def _from_spec(spec: dict, region: str, default_db: str) -> Credentials:
+def _from_spec(spec: dict, region: str, default_db: str, decode: bool = False) -> Credentials:
+    """decode: the DSN's user/password are percent-encoded (environment mode builds them that way)."""
     if spec.get("dsn"):
         u = urlparse(spec["dsn"])
-        return Credentials(unquote(u.username or ""), unquote(u.password or ""), u.hostname or "localhost",
+        dec = unquote if decode else (lambda s: s)
+        return Credentials(dec(u.username or ""), dec(u.password or ""), u.hostname or "localhost",
                            u.port or 5432, (u.path or "/").lstrip("/") or default_db)
     if spec.get("secret_id"):
         s = _secret_json(spec["secret_id"], region)
@@ -179,11 +191,11 @@ def credentials_for(cfg: Config, db: str, role: str) -> Credentials:
     d = cfg.db(db)
     if role not in d.credentials:
         raise KeyError(f"no {role} credentials configured for {db}")
-    return _from_spec(d.credentials[role], cfg.region, d.dbname)
+    return _from_spec(d.credentials[role], cfg.region, d.dbname, decode=cfg.env_name is not None)
 
 
 def ops_store_credentials(cfg: Config) -> Credentials | None:
     ops = cfg.section("ops_store")
     if not ops.get("enabled", True) or not (ops.get("dsn") or ops.get("secret_id")):
         return None
-    return _from_spec(ops, cfg.region, "opsstore")
+    return _from_spec(ops, cfg.region, "opsstore", decode=cfg.env_name is not None)

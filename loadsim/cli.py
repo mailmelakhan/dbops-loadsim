@@ -76,7 +76,13 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(name)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("botocore").setLevel(logging.WARNING)
-    cfg = load_config(a.config, env=a.env)
+    from .environments import EnvSecretError
+    try:
+        # The UI picks environments itself: don't fetch a (possibly stale) LOADSIM_ENV just to start it.
+        cfg = load_config(a.config, env="" if a.cmd == "ui" else a.env)
+    except EnvSecretError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
 
     if a.cmd == "ui":
         import os
@@ -84,8 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         from pathlib import Path
         app = Path(__file__).resolve().parent.parent / "ui" / "app.py"
         os.environ["LOADSIM_CONFIG"] = str(cfg.path)
-        if cfg.env_name:
-            os.environ["LOADSIM_ENV"] = cfg.env_name      # the UI's default selection (name only)
+        if a.env:
+            os.environ["LOADSIM_ENV"] = a.env             # the UI's default selection (name only)
         url = f"http://localhost:{a.port}"
         print(f"Starting the load simulator UI on {url}  (Ctrl+C here stops it)")
         import threading
@@ -282,10 +288,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def entry() -> int:
     from .control import RunConflict
+    from .environments import EnvSecretError
     from .guard import GuardError
     try:
         return main()
-    except (GuardError, RunConflict, ValueError, KeyError) as exc:
+    except (GuardError, RunConflict, EnvSecretError, ValueError, KeyError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
 

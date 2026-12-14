@@ -330,3 +330,74 @@ def test_gate_without_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("LOADSIM_HOSTED", "1")
     assert E.gate_state("signin") == "disabled"
     assert E.check_ui_password("signin", "x") is False
+
+
+# --- Final review fixes ----------------------------------------------------------
+
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on", "TRUE"])
+def test_hosted_truthy_spellings(aws, monkeypatch, value):
+    monkeypatch.setenv("LOADSIM_HOSTED", value)
+    assert E.gate_state("signin") == "disabled"
+
+
+def test_legacy_ui_password_env_means_hosted(aws, monkeypatch):
+    monkeypatch.setenv("LOADSIM_UI_PASSWORD", "old-style")       # an un-migrated EC2 loadsim.env
+    assert E.hosted()
+    assert E.gate_state("signin") == "disabled"
+    assert E.gate_state("admin") == "disabled"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("host", '"h.example.com"'), ("host", "h ex.com"), ("instance_id", "a: b"),
+    ("table_prefix", "my pre #2"), ("region", "us east"), ("admin_user", "x\ny"),
+])
+def test_unsafe_values_rejected(aws, field, value):
+    make_env("bad", **{field: value})
+    with pytest.raises(EnvSecretError) as ei:
+        E.load_environment("bad")
+    assert field in str(ei.value) and ADMIN_PW not in str(ei.value) and value not in str(ei.value)
+    with pytest.raises(EnvSecretError):
+        E.save_environment("new", {**VALID, field: value}, create=True)
+
+
+def test_whitespace_is_stripped(aws):
+    make_env("ws", host="  h.example.com ", instance_id=" i1 ")
+    v = E.load_environment("ws")
+    assert (v["host"], v["instance_id"]) == ("h.example.com", "i1")
+
+
+def test_yaml_error_in_env_mode_never_shows_password(aws, monkeypatch):
+    bad = {"host": 'h"x', "instance_id": "i1", "admin_password": ADMIN_PW, "app_password": APP_PW, "port": 5432,
+           "admin_user": "postgres", "region": REGION, "dynamodb": False, "table_prefix": "loadsim-"}
+    monkeypatch.setattr(E, "load_environment", lambda *a, **k: dict(bad))
+    with pytest.raises(EnvSecretError) as ei:
+        load_config(env="dev")
+    from urllib.parse import quote
+    assert ADMIN_PW not in str(ei.value) and quote(ADMIN_PW, safe="") not in str(ei.value)
+    assert ei.value.__cause__ is None and ei.value.__context__ is None or ei.value.__suppress_context__
+
+
+def test_shell_route_percent_in_password_not_decoded(tmp_path, monkeypatch):
+    monkeypatch.delenv("LOADSIM_ENV", raising=False)
+    p = tmp_path / "c.yaml"
+    p.write_text('region: us-east-1\nops_store: {enabled: false}\ndatabases:\n  orders-db:\n    profile: orders\n'
+                 '    dbname: orders\n    credentials:\n      sim_rw: {dsn: "postgresql://sim_rw:ab%41c@db:5432/orders"}\n')
+    cfg = load_config(p, env="")
+    assert credentials_for(cfg, "orders-db", "sim_rw").password == "ab%41c"
+
+
+def test_cli_ui_does_not_fetch_environment(aws, monkeypatch):
+    import subprocess
+    import threading
+    calls = []
+    monkeypatch.setattr(subprocess, "call", lambda cmd, **k: calls.append(cmd) or 0)
+    monkeypatch.setattr(threading, "Timer", lambda *a, **k: type("T", (), {"start": lambda self: None})())
+    monkeypatch.setenv("LOADSIM_ENV", "gone")                     # stale; no such secret
+    assert cli.main(["ui"]) == 0
+    assert calls and os.environ["LOADSIM_ENV"] == "gone"
+
+
+def test_cli_environment_error_exits_2(aws, capsys):
+    assert cli.main(["--env", "gone", "check"]) == 2
+    err = capsys.readouterr().err
+    assert "gone" in err and "not found" in err

@@ -56,19 +56,26 @@ LOOK_FOR = {
 # Config, jobs and launcher are cached per environment name ("" = shell variables); each
 # browser session picks its environment in the sidebar (st.session_state["env"]).
 
+# Config and launcher are also keyed by the secret's fingerprint, so an edit made elsewhere (another
+# UI, the AWS console) is picked up within the environment value cache's TTL. Jobs stay keyed by name.
+
 @st.cache_resource
-def _config_for(env: str):
+def _config_for(env: str, fingerprint: str = ""):
     return load_config(env=env)
+
+
+def _config_now(env: str):
+    return _config_for(env, envs.fingerprint(env))
 
 
 @st.cache_resource
 def _jobs_for(env: str) -> JobManager:
-    return JobManager(_config_for(env).path, env=env or None)
+    return JobManager(_config_now(env).path, env=env or None)
 
 
 @st.cache_resource
-def _launcher_for(env: str) -> Launcher:
-    return Launcher(_config_for(env), jobs=_jobs_for(env))
+def _launcher_for(env: str, fingerprint: str = "") -> Launcher:
+    return Launcher(_config_for(env, fingerprint), jobs=_jobs_for(env))
 
 
 def current_env() -> str:
@@ -76,7 +83,7 @@ def current_env() -> str:
 
 
 def get_config():
-    return _config_for(current_env())
+    return _config_now(current_env())
 
 
 def get_jobs() -> JobManager:
@@ -84,7 +91,8 @@ def get_jobs() -> JobManager:
 
 
 def get_launcher() -> Launcher:
-    return _launcher_for(current_env())
+    env = current_env()
+    return _launcher_for(env, envs.fingerprint(env))
 
 
 def forget_environment_caches() -> None:

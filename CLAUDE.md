@@ -46,7 +46,7 @@ The project has no linter or formatter configured.
 - Each credential spec is either `{dsn: ...}` or `{secret_id: ...}` (RDS-style JSON, cached with `lru_cache`). Each database has the roles `sim_rw`, `agent_ro`, `agent_rw` and `admin`.
 - `LOADSIM_LOCAL=1` replaces the RDS tag check with the `guard.local_hosts` allowlist. It also makes `StorageMonitor` use `pg_database_size` and the launcher run local subprocesses instead of ECS.
 - Other env vars:
-  - `LOADSIM_HOSTED=1` (EC2): the UI sign-in and environment editing need `signin_password` / `admin_password` from the `dbops/loadsim/ui` secret and are blocked if it's missing. On a laptop those gates apply only if the secret exists. Passwords are fetched on every check, never cached.
+  - `LOADSIM_HOSTED=1` (EC2; also true/yes/on, and a leftover `LOADSIM_UI_PASSWORD` counts as hosted so un-migrated servers fail closed): the UI sign-in and environment editing need `signin_password` / `admin_password` from the `dbops/loadsim/ui` secret and are blocked if it's missing. On a laptop those gates apply only if the secret exists. Passwords are fetched on every check, never cached.
   - `LOADSIM_SECRETS_REGION` (else `AWS_REGION`): where the secrets are. `LOADSIM_STATE_DIR`: where the UI remembers the last-picked environment name (default `~/.config/dbops-loadsim`).
   - `LOADSIM_LOG_DIR`: job logs (default `./logs`).
   - `LOADSIM_DYNAMODB=true`: enables the `orders-ddb` target. A database entry with `enabled: false` is dropped at load time.

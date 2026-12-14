@@ -20,6 +20,12 @@ ENV_TAG = ("dbops:loadsim-env", "true")
 UI_SECRET_ID = "dbops/loadsim/ui"
 REQUIRED = ("host", "instance_id", "admin_password", "app_password")
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Values that are put into the YAML template / DSNs as-is must be plain tokens.
+_SAFE = {"host": re.compile(r"^[A-Za-z0-9.-]{1,253}$"),
+         "instance_id": re.compile(r"^[A-Za-z0-9_.-]{1,128}$"),
+         "region": re.compile(r"^[a-z0-9-]{1,32}$"),
+         "table_prefix": re.compile(r"^[A-Za-z0-9_.-]{1,200}$"),
+         "admin_user": re.compile(r"^[A-Za-z0-9_@.$-]{1,63}$")}
 LIST_TTL_S = 30
 VALUE_TTL_S = 60
 _CRED_HINT = "AWS access keys missing or expired: paste fresh ones in the sidebar"
@@ -108,6 +114,7 @@ def list_environments(region: str | None = None) -> list[dict]:
 
 
 def _validate(name: str, values: dict, region: str) -> dict:
+    values = {k: (v.strip() if isinstance(v, str) and k in _SAFE else v) for k, v in values.items()}
     missing = [k for k in REQUIRED if values.get(k) in (None, "")]
     if missing:
         raise EnvSecretError(f"environment {name!r} is missing {', '.join(missing)}")
@@ -121,6 +128,9 @@ def _validate(name: str, values: dict, region: str) -> dict:
     dyn = values.get("dynamodb", False)
     out["dynamodb"] = dyn if isinstance(dyn, bool) else str(dyn).strip().lower() in ("true", "1", "yes", "on")
     out["table_prefix"] = values.get("table_prefix") or "loadsim-"
+    for field, pattern in _SAFE.items():
+        if not pattern.match(str(out[field])):
+            raise EnvSecretError(f"environment {name!r}: {field} contains characters that are not allowed")
     return out
 
 
@@ -221,6 +231,16 @@ def prefix_in_use(prefix: str, except_name: str | None = None, region: str | Non
     return out
 
 
+def fingerprint(name: str, region: str | None = None) -> str:
+    """Changes when the environment's secret changes (seen within VALUE_TTL_S); "" for no environment.
+    Used as a cache key so the UI rebuilds connections after an edit made elsewhere."""
+    if not name:
+        return ""
+    import hashlib
+    body = json.dumps(load_environment(name, region), sort_keys=True, default=str)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
 # --- last choice (name only) ----------------------------------------------------
 
 def _state_file() -> Path:
@@ -250,7 +270,10 @@ _GATE_KEYS = {"signin": "signin_password", "admin": "admin_password"}
 
 
 def hosted() -> bool:
-    return os.environ.get("LOADSIM_HOSTED") == "1"
+    """Hosted (EC2) mode. A leftover LOADSIM_UI_PASSWORD (un-migrated loadsim.env) also counts, so an
+    upgraded server fails closed instead of opening without a sign-in."""
+    flag = os.environ.get("LOADSIM_HOSTED", "").strip().lower() in ("1", "true", "yes", "on")
+    return flag or bool(os.environ.get("LOADSIM_UI_PASSWORD"))
 
 
 def _ui_password(kind: str) -> str | None:
