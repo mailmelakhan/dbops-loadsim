@@ -152,6 +152,75 @@ def load_environment(name: str, region: str | None = None) -> dict:
     return dict(values)
 
 
+# --- writing -------------------------------------------------------------------
+
+def save_environment(name: str, values: dict, description: str = "", *, create: bool,
+                     region: str | None = None) -> None:
+    """Create a new environment, or update one: on update, a blank ("" or None) value keeps the current one."""
+    region = region or secrets_region()
+    sid = secret_id_for(name)
+    short = name_of(sid)
+    sm = _client(region)
+    if create:
+        merged = {k: v for k, v in values.items() if v not in (None, "")}
+    else:
+        current = _read(sid, region, f"environment {short!r}")
+        merged = {**current, **{k: v for k, v in values.items() if v not in (None, "")}}
+    body = json.dumps(_validate(short, merged, region))
+    tags = [{"Key": ENV_TAG[0], "Value": ENV_TAG[1]}]
+    try:
+        if create:
+            sm.create_secret(Name=sid, Description=description, SecretString=body, Tags=tags)
+        else:
+            sm.put_secret_value(SecretId=sid, SecretString=body)
+            sm.update_secret(SecretId=sid, Description=description)
+            sm.tag_resource(SecretId=sid, Tags=tags)
+    except Exception as exc:
+        from botocore.exceptions import ClientError
+        code = exc.response.get("Error", {}).get("Code", "") if isinstance(exc, ClientError) else ""
+        msg = str(exc).lower()
+        if code == "ResourceExistsException":
+            pending = False
+            try:
+                pending = bool(sm.describe_secret(SecretId=sid).get("DeletedDate"))
+            except Exception:
+                pass
+            if not pending:
+                raise EnvSecretError(f"environment {short!r} already exists") from None
+        if code == "ResourceExistsException" or (code == "InvalidRequestException" and "delet" in msg):
+            raise EnvSecretError(f"environment {short!r} was deleted recently: restore it in the AWS console "
+                                 "or choose another name") from None
+        raise _aws_error(exc, f"saving environment {short!r}") from None
+    finally:
+        clear_cache()
+
+
+def delete_environment(name: str, region: str | None = None) -> None:
+    """Schedule deletion with a 7-day recovery window (restorable in the AWS console)."""
+    sid = secret_id_for(name)
+    try:
+        _client(region).delete_secret(SecretId=sid, RecoveryWindowInDays=7)
+    except Exception as exc:
+        raise _aws_error(exc, f"deleting environment {name_of(sid)!r}") from None
+    finally:
+        clear_cache()
+
+
+def prefix_in_use(prefix: str, except_name: str | None = None, region: str | None = None) -> list[str]:
+    """Other DynamoDB-enabled environments whose tables use this prefix."""
+    out = []
+    for e in list_environments(region):
+        if e["name"] == except_name:
+            continue
+        try:
+            v = load_environment(e["name"], region)
+        except EnvSecretError:
+            continue
+        if v["dynamodb"] and v["table_prefix"] == prefix:
+            out.append(e["name"])
+    return out
+
+
 # --- last choice (name only) ----------------------------------------------------
 
 def _state_file() -> Path:

@@ -207,3 +207,67 @@ def test_cli_env_flag(aws, capsys):
     make_env("dev")
     assert cli.main(["--env", "dev", "scenarios"]) == 0
     assert "cpu_spike" in capsys.readouterr().out
+
+
+# --- Task 3: save / delete -----------------------------------------------------
+
+VALID = {"host": "q.example.com", "instance_id": "qa-1", "admin_password": ADMIN_PW, "app_password": APP_PW}
+
+
+def test_create_then_list_and_load(aws):
+    E.save_environment("qa", VALID, "QA box", create=True)
+    envs = E.list_environments()
+    assert [(e["name"], e["description"]) for e in envs] == [("qa", "QA box")]
+    tags = {t["Key"]: t["Value"] for t in sm().describe_secret(SecretId="dbops/loadsim/env/qa")["Tags"]}
+    assert tags == {"dbops:loadsim-env": "true"}
+    assert E.load_environment("qa")["host"] == "q.example.com"
+
+
+def test_create_existing_name_fails(aws):
+    E.save_environment("qa", VALID, create=True)
+    with pytest.raises(EnvSecretError, match="exists"):
+        E.save_environment("qa", VALID, create=True)
+
+
+def test_update_blank_password_keeps_current(aws):
+    E.save_environment("qa", VALID, "old", create=True)
+    E.save_environment("qa", {"admin_password": "", "host": "new.example.com"}, "new", create=False)
+    v = E.load_environment("qa")
+    assert v["host"] == "new.example.com"
+    assert v["admin_password"] == ADMIN_PW
+    assert E.list_environments()[0]["description"] == "new"
+
+
+def test_update_cannot_remove_required_key(aws):
+    E.save_environment("qa", VALID, create=True)
+    E.save_environment("qa", {"host": None}, create=False)
+    assert E.load_environment("qa")["host"] == "q.example.com"
+    make_env("broken", host=None)
+    with pytest.raises(EnvSecretError, match="host"):
+        E.save_environment("broken", {"instance_id": "x"}, create=False)
+
+
+def test_delete_uses_recovery_window(aws):
+    E.save_environment("qa", VALID, create=True)
+    E.delete_environment("qa")
+    assert sm().describe_secret(SecretId="dbops/loadsim/env/qa").get("DeletedDate")
+    assert E.list_environments() == []
+    with pytest.raises(EnvSecretError, match="restore"):
+        E.save_environment("qa", VALID, create=True)
+
+
+def test_prefix_in_use(aws):
+    E.save_environment("a", {**VALID, "dynamodb": True}, create=True)
+    E.save_environment("b", {**VALID, "dynamodb": True}, create=True)
+    E.save_environment("c", VALID, create=True)
+    assert E.prefix_in_use("loadsim-", except_name="a") == ["b"]
+    assert E.prefix_in_use("other-") == []
+
+
+def test_bad_names_rejected_on_save(aws, monkeypatch):
+    calls = []
+    monkeypatch.setattr(E, "_client", lambda *a: calls.append(a))
+    for bad in ("a b", "x/y"):
+        with pytest.raises(EnvSecretError):
+            E.save_environment(bad, VALID, create=True)
+    assert calls == []
