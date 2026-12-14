@@ -51,16 +51,49 @@ Start it from the terminal where your settings (setenv.ps1) are loaded. Pages:
 | Baseline | Start/Stop the normal traffic; per-database ops/s, response time and errors |
 | Data | Tables with row counts and sizes, newest rows, exact counts, read-only SQL |
 | Setup | Check connections, create databases, set up the ops store, seed (incl. --force), reset (dry run first) |
+| Environments | List the database environments; add, edit or delete them (admin password, if one is set) |
 
 The sidebar takes a pasted AWS access-keys block when the keys expire, so you don't have to restart.
 The UI needs the ops store (`loadsim init-ops-store`, or Setup → Set up ops store); it's a small
 `opsstore` database on the same instance. Runs started from the terminal show up in the UI too.
 
-## Simplest start: one RDS instance, run from your laptop
+## Simplest start: pick an environment in the UI
 
-Use `config/loadsim.simple.yaml`. It needs no Secrets Manager, ECS or ops store. Set `RDS_HOST`,
-`ADMIN_PASSWORD` and `APP_PASSWORD`, then run `loadsim create-dbs`, `loadsim seed`,
-`loadsim check` and `loadsim baseline`.
+An **environment** is one AWS Secrets Manager secret, `dbops/loadsim/env/<name>`, tagged
+`dbops:loadsim-env=true`, holding the connection details for one RDS PostgreSQL instance. The UI lists
+them in a sidebar dropdown; passwords are read by the simulator itself and never shown, logged or put in
+environment variables.
+
+1. (Optional) UI passwords: the sign-in and admin passwords live in `dbops/loadsim/ui`. Without it, a
+   laptop UI opens without sign-in and anyone can edit environments; a hosted UI (`LOADSIM_HOSTED=1`)
+   refuses to open.
+   ```bash
+   aws secretsmanager create-secret --name dbops/loadsim/ui \
+     --secret-string '{"signin_password":"<sign-in password>","admin_password":"<admin password>"}'
+   ```
+2. Create an environment, either on the UI's **Environments** page or with the CLI:
+   ```bash
+   aws secretsmanager create-secret --name dbops/loadsim/env/dev-rds \
+     --description "Dev RDS (us-east-2)" \
+     --tags Key=dbops:loadsim-env,Value=true \
+     --secret-string '{"host":"<rds endpoint>","port":5432,"instance_id":"<rds instance id>",
+                       "region":"us-east-2","admin_user":"postgres","admin_password":"<master password>",
+                       "app_password":"<password for sim_rw/agent_ro/agent_rw>","dynamodb":false}'
+   ```
+   Optional keys: `dynamodb` (true adds the `orders-ddb` target) and `table_prefix` (default `loadsim-`;
+   give each DynamoDB environment in one account its own prefix). Any characters work in passwords.
+3. `uv run loadsim ui`, paste AWS access keys in the sidebar if asked, pick the environment, then
+   Setup → Create Postgres databases → Set up ops store → Seed.
+
+The same environments work from the terminal: `loadsim --env dev-rds check` (or `LOADSIM_ENV=dev-rds`).
+Secrets are read from `LOADSIM_SECRETS_REGION`, else `AWS_REGION`, else us-east-1.
+
+### Alternative: shell variables
+
+Use `config/loadsim.simple.yaml` without Secrets Manager. Set `RDS_HOST`, `RDS_INSTANCE_ID`,
+`ADMIN_PASSWORD` and `APP_PASSWORD` (letters and digits only in passwords on this route), then run
+`loadsim create-dbs`, `loadsim seed`, `loadsim check` and `loadsim baseline`. The UI offers this as
+"From shell variables" in the dropdown when those variables are set.
 
 ## Quick start (local)
 
@@ -130,8 +163,11 @@ LOADSIM_TEST_PG=1 LOADSIM_LOCAL=1 LOADSIM_CONFIG=config/loadsim.local.yaml uv ru
 
 `deploy/ec2/` holds everything: `setup.sh` (installs uv, which installs Python and the locked dependencies, then the simulator and a
 `loadsim-ui` systemd service on Amazon Linux 2023), `loadsim.env.example` (settings, including
-`LOADSIM_UI_PASSWORD`, which turns on the sign-in screen) and `instance-role-policy.json` (the
-read-only RDS/CloudWatch permissions the server's IAM role needs). The UI listens on port 8501.
+`LOADSIM_HOSTED=1`, which requires the sign-in and admin passwords from the `dbops/loadsim/ui` secret
+and blocks the UI if that secret is missing) and `instance-role-policy.json` (the read-only
+RDS/CloudWatch permissions plus the Secrets Manager access the server's IAM role needs:
+`ListSecrets`, which AWS cannot limit to a prefix, so the role can see every secret's *name*; reading
+`dbops/loadsim/env/*` and `dbops/loadsim/ui`; and managing `dbops/loadsim/env/*`). The UI listens on port 8501.
 
 ## Second engine: DynamoDB
 
