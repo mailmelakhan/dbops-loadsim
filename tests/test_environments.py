@@ -131,3 +131,79 @@ def test_region_precedence(monkeypatch):
     assert E.secrets_region() == "eu-west-1"
     monkeypatch.setenv("LOADSIM_SECRETS_REGION", "ap-south-1")
     assert E.secrets_region() == "ap-south-1"
+
+
+# --- Task 2: config built from an environment ---------------------------------
+
+from pathlib import Path  # noqa: E402
+
+from loadsim import cli  # noqa: E402
+from loadsim.config import SIMPLE_TEMPLATE, credentials_for, load_config, ops_store_credentials  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def test_env_config_builds_dsns(aws):
+    make_env("dev")
+    cfg = load_config(env="dev")
+    assert cfg.env_name == "dev"
+    sim = credentials_for(cfg, "orders-db", "sim_rw")
+    assert (sim.host, sim.username, sim.password, sim.port) == ("h.example.com", "sim_rw", APP_PW, 5432)
+    adm = credentials_for(cfg, "billing-db", "admin")
+    assert (adm.username, adm.password, adm.dbname) == ("postgres", ADMIN_PW, "billing")
+    assert ops_store_credentials(cfg).dbname == "opsstore"
+    assert ops_store_credentials(cfg).password == ADMIN_PW
+    assert cfg.db("orders-db").instance_id == "i1"
+    assert cfg.region == REGION
+
+
+@pytest.mark.parametrize("pw", ["p@ss/w#rd?%^=:", "with space", "q\"uote's"])
+def test_env_password_special_characters(aws, pw):
+    make_env("dev", admin_password=pw, app_password=pw + "2", port=6543, admin_user="ad@min")
+    cfg = load_config(env="dev")
+    assert credentials_for(cfg, "orders-db", "admin").password == pw
+    assert credentials_for(cfg, "orders-db", "admin").username == "ad@min"
+    assert credentials_for(cfg, "orders-db", "agent_ro").password == pw + "2"
+    assert credentials_for(cfg, "orders-db", "agent_ro").port == 6543
+
+
+def test_env_mode_does_not_touch_os_environ(aws):
+    make_env("dev")
+    before = dict(os.environ)
+    load_config(env="dev")
+    assert dict(os.environ) == before
+    assert not any(ADMIN_PW in v or APP_PW in v for v in os.environ.values())
+
+
+def test_env_mode_ignores_config_path_and_refuses_local(aws, monkeypatch):
+    make_env("dev")
+    cfg = load_config(REPO / "config" / "loadsim.local.yaml", env="dev")
+    assert cfg.path == SIMPLE_TEMPLATE
+    monkeypatch.setenv("LOADSIM_LOCAL", "1")
+    with pytest.raises(EnvSecretError):
+        load_config(env="dev")
+
+
+def test_env_dynamodb_and_prefix(aws):
+    make_env("dev", dynamodb=True, table_prefix="team2-")
+    cfg = load_config(env="dev")
+    assert cfg.dynamo == ["orders-ddb"]
+    assert cfg.db("orders-ddb").options["table_prefix"] == "team2-"
+    make_env("nodyn")
+    assert load_config(env="nodyn").dynamo == []
+
+
+def test_explicit_empty_env_ignores_loadsim_env_variable(aws, monkeypatch):
+    make_env("dev")
+    monkeypatch.setenv("LOADSIM_ENV", "dev")
+    assert load_config(env="dev").env_name == "dev"
+    assert load_config().env_name == "dev"                     # from LOADSIM_ENV
+    p = aws / "c.yaml"
+    p.write_text("region: us-east-1\nops_store: {enabled: false}\ndatabases: {}\n")
+    assert load_config(p, env="").env_name is None
+
+
+def test_cli_env_flag(aws, capsys):
+    make_env("dev")
+    assert cli.main(["--env", "dev", "scenarios"]) == 0
+    assert "cpu_spike" in capsys.readouterr().out

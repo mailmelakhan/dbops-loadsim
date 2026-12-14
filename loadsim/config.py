@@ -2,27 +2,33 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import yaml
 
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "config" / "loadsim.yaml"
+# Environments (loadsim.environments) always use this template: its ${...} names match the secret's fields.
+SIMPLE_TEMPLATE = DEFAULT_PATH.parent / "loadsim.simple.yaml"
+log = logging.getLogger(__name__)
 
 
-def _expand(value: Any) -> Any:
+def _expand(value: Any, env: Mapping[str, str] | None = None) -> Any:
+    env = os.environ if env is None else env
     if isinstance(value, str):
-        return _ENV.sub(lambda m: os.environ.get(m.group(1), m.group(2) or ""), value)
+        return _ENV.sub(lambda m: env.get(m.group(1), m.group(2) or ""), value)
     if isinstance(value, dict):
-        return {k: _expand(v) for k, v in value.items()}
+        return {k: _expand(v, env) for k, v in value.items()}
     if isinstance(value, list):
-        return [_expand(v) for v in value]
+        return [_expand(v, env) for v in value]
     return value
 
 
@@ -66,6 +72,7 @@ class Config:
     raw: dict
     path: Path
     databases: dict[str, DatabaseConfig] = field(default_factory=dict)
+    env_name: str | None = None        # set when built from a Secrets Manager environment
 
     @property
     def region(self) -> str:
@@ -96,11 +103,40 @@ class Config:
         return self.databases[name]
 
 
-def load_config(path: str | os.PathLike | None = None) -> Config:
-    p = Path(path or os.environ.get("LOADSIM_CONFIG") or DEFAULT_PATH)
+def _environment_vars(name: str) -> dict[str, str]:
+    """Template variables for an environment secret. Kept in memory, never put in os.environ."""
+    from .environments import EnvSecretError, load_environment
+
+    if os.environ.get("LOADSIM_LOCAL") == "1":
+        raise EnvSecretError("LOADSIM_LOCAL=1 cannot be combined with an environment (environments are RDS)")
+    v = load_environment(name)
+    enc = lambda s: quote(str(s), safe="")      # noqa: E731  (values that land inside DSNs)
+    return {"RDS_HOST": str(v["host"]), "RDS_INSTANCE_ID": str(v["instance_id"]),
+            "DB_PORT": str(v["port"]), "AWS_REGION": str(v["region"]),
+            "ADMIN_USER": enc(v["admin_user"]), "ADMIN_PASSWORD": enc(v["admin_password"]),
+            "APP_PASSWORD": enc(v["app_password"]),
+            "LOADSIM_DYNAMODB": "true" if v["dynamodb"] else "false",
+            "DDB_TABLE_PREFIX": str(v["table_prefix"])}
+
+
+def load_config(path: str | os.PathLike | None = None, env: str | None = None) -> Config:
+    """Load the config. env names a Secrets Manager environment; None means use LOADSIM_ENV,
+    and "" means explicitly no environment (shell variables)."""
+    env_name = os.environ.get("LOADSIM_ENV") if env is None else env
+    if env_name:
+        from .environments import name_of, secret_id_for
+        env_name = name_of(secret_id_for(env_name))
+        p = SIMPLE_TEMPLATE
+        if path and Path(path).resolve() != p.resolve():
+            log.info("environment %s: using %s (ignoring %s)", env_name, p.name, path)
+        variables: Mapping[str, str] = {**os.environ, **_environment_vars(env_name)}
+    else:
+        env_name = None
+        p = Path(path or os.environ.get("LOADSIM_CONFIG") or DEFAULT_PATH)
+        variables = os.environ
     # Expand ${VAR} in the text first so numeric settings can come from the environment.
-    raw = yaml.safe_load(_expand(p.read_text())) or {}
-    cfg = Config(raw=raw, path=p)
+    raw = yaml.safe_load(_expand(p.read_text(), variables)) or {}
+    cfg = Config(raw=raw, path=p, env_name=env_name)
     for name, d in (raw.get("databases") or {}).items():
         if str(d.get("enabled", True)).strip().lower() in ("false", "0", "no", "off", ""):
             continue                                   # target switched off (e.g. DynamoDB until opted in)
@@ -130,7 +166,7 @@ def _secret_json(secret_id: str, region: str) -> dict:
 def _from_spec(spec: dict, region: str, default_db: str) -> Credentials:
     if spec.get("dsn"):
         u = urlparse(spec["dsn"])
-        return Credentials(u.username or "", u.password or "", u.hostname or "localhost",
+        return Credentials(unquote(u.username or ""), unquote(u.password or ""), u.hostname or "localhost",
                            u.port or 5432, (u.path or "/").lstrip("/") or default_db)
     if spec.get("secret_id"):
         s = _secret_json(spec["secret_id"], region)
