@@ -8,9 +8,12 @@ admin role, because ``sim_rw`` has no DELETE.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
+
+import psycopg
 
 from .config import Config
 from .db import app_name, connect
@@ -19,6 +22,8 @@ log = logging.getLogger(__name__)
 
 MARKS_TABLE = "loadsim_seed_marks"
 APP_ROLES = ("sim_rw", "agent_ro", "agent_rw")
+# psycopg gives connection errors no SQLSTATE, so "database does not exist" (3D000) is matched by its message.
+_NO_DATABASE = re.compile(r'database "[^"]*" does not exist')
 
 
 @dataclass(frozen=True)
@@ -69,7 +74,14 @@ def prune_database(cfg: Config, db: str, keep_days: int, dry_run: bool = False,
     if not targets:
         result["message"] = "nothing to prune for this profile"
         return result
-    with connect(cfg, db, "admin", app_name("prune", uuid.uuid4().hex)) as conn:
+    try:
+        conn = connect(cfg, db, "admin", app_name("prune", uuid.uuid4().hex))
+    except psycopg.OperationalError as exc:
+        if not _NO_DATABASE.search(str(exc)):
+            raise
+        result["message"] = "database not created yet (Setup → Create Postgres databases, then Seed)"
+        return result
+    with conn:
         if not _has_marks(conn):
             result["message"] = "no seed marks yet (run loadsim seed first)"
             return result

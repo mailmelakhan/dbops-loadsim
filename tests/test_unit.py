@@ -255,3 +255,27 @@ def test_prune_skips_dynamodb_targets(prune_env):
     path, calls, _ = prune_env
     assert main(["--config", path, "prune", "--dry-run"]) == 0
     assert calls == [("orders-db", 7, True)]
+
+
+def test_prune_skips_database_not_created_yet(cfg, monkeypatch):
+    # Between deploy and first seed the nightly prune must end "skipped", not "failed".
+    import psycopg
+    import loadsim.prune as P
+
+    def missing(*a, **kw):
+        raise psycopg.OperationalError('connection failed: connection to server at "10.0.0.5", port 5432 failed: '
+                                       'FATAL:  database "orders" does not exist')
+    monkeypatch.setattr(P, "connect", missing)
+    r = P.prune_database(cfg, "orders-db", keep_days=7)
+    assert r["status"] == "skipped" and "not created" in r["message"] and r["deleted"] == {}
+
+
+def test_prune_other_connection_errors_still_raise(cfg, monkeypatch):
+    import psycopg
+    import loadsim.prune as P
+
+    def refused(*a, **kw):
+        raise psycopg.OperationalError("connection failed: Connection refused")
+    monkeypatch.setattr(P, "connect", refused)
+    with pytest.raises(psycopg.OperationalError):
+        P.prune_database(cfg, "orders-db", keep_days=7)
